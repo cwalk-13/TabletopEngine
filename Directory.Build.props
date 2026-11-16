@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- Shared by every project in the solution. docs/engine-design/07-build-order.md, slice 0:
+       "Nullable on, warnings as errors." -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>
