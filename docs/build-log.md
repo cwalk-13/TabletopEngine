@@ -246,3 +246,74 @@ Run from repo root.
   binding collapse comes with per-param binding.)
 - **`pay` / `canPay`** remain slice 6; the `$card` entity variable stays unresolved until then.
 - **`gain`/`lose` from a counter `bag`** throw until `chooseCounter` (slice 5) can produce a bag.
+
+## Slice 5 (Agent B) — 2026-11-17, branch `engine/slices-3-5`
+
+**Status:** build + tests green (Debug and Release). 163 tests pass (Core 55, Definitions 108,
+EverdellDuo 1) — the 20 new Core tests are the slice-5 proof. **Slices 3, 4 and 5 are complete on
+`engine/slices-3-5`** (branched off `engine/slices-0-2`); the engine now runs the full choice
+vocabulary.
+
+### Build / test commands
+
+```
+dotnet build
+dotnet test
+```
+
+Run from repo root.
+
+### Public surface added
+
+No new public types — the choice ops were already in the vocabulary, and `GameEngine`/`GameJson` are
+unchanged. The work is internal:
+- `Choices` (static, internal): the pure half of the pick loop (`ChoicePlan`, `Plan`, `Offered`,
+  `ForEachOffer`, `IterableKeys`, the reserved keys `done`/`skip`/`yes`/`no`), shared by the handlers
+  and `Legal.Options`.
+- `Machine` gained the shared pick-loop handler (chooseEntity / chooseCounter / chooseNumber),
+  `chooseBranch`, both forms of `may`, `repeat` with `max`, chooser-order `forEach`, and `gain`/`lose`
+  from a counter bag. `CompiledGame.Node.FoldsIntoChoice` is now computed.
+- A choices-heavy fixture, `games/collect/` (chooseEntity + a folded `may` + `chooseBranch`).
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **The pick loop runs inside one `StepTop`.** chooseEntity/chooseCounter/chooseNumber and the picking
+  phase of `chooseBranch` share it: `Choices.Plan` recomputes picked/options/bounds from the frame each
+  step; the handler auto-resolves forced picks in a loop, binds when the count is met or options run
+  out, fails when the count is unreachable or a folded `may` is skipped, and asks otherwise. `done`,
+  `skip`, `yes`, `no` are reserved answer keys. (03-op-reference.md, "Choice ops".)
+- **`may` frame encoding.** `Pc` 0 = start, 1 = effect running, 2 = awaiting yes/no. A folded `may`
+  (FoldsIntoChoice) pushes its effect skippable and never asks; a `skip` at the first choice Fails and
+  unwinds to the may boundary. Nested folded mays each catch their own skip, but the outcome — nothing
+  happens — is identical. (06-core-loop.md, "Pause and resume".)
+- **`repeat` with `max`.** Folded: each iteration pushes a skippable child, and a skip ends the loop via
+  the repeat boundary. Non-folded: a yes/no per iteration, with the cap in `Picks[0]` and the pending
+  answer in `Picks[1]` (cleared when consumed), `Pc` counting iterations started. (03-op-reference.md,
+  `repeat`; "Each iteration is optional, exactly as if wrapped in `may`".)
+- **chooser-order `forEach`.** `Pc` = 2*completed + phase (phase 1 = a body just returned); `Picks`
+  holds the processed element keys; `over` is re-evaluated each pick. The default `min`/`max` is "all of
+  them", so no `done` is offered and the loop runs until no element remains; an explicit `min` enables
+  `done` and an explicit `max` caps it. (03-op-reference.md, forEach; 06-core-loop.md, "Frame protocol".)
+- **`chooseBranch`.** The pick loop selects branch ids (`Pc` 0); then the chosen branches' effects run
+  in pick order (`Pc` = 1 + index), each mapped from its id to its child node. (03-op-reference.md.)
+- **`FoldsIntoChoice`** is computed at load for `may` and `repeat`-with-`max` by walking the first op
+  through a `seq`'s step 0, a `call` into its procedure, and a nested `may`/`repeat`-with-`max`, folding
+  when it reaches a choice op or `pay`. (06-core-loop.md, "Folding".)
+- **Free-action interrupt.** Already structured in slice 3 (push a FreeAction root above the paused
+  frame; when it pops, the paused choice is re-stepped and asks again). Verified end to end: a free
+  action is offered at a choice during the active player's turn, runs, and the choice re-asks with fresh
+  options. `InterruptAllowed` already excludes a planning `pay` frame (none exist until slice 6).
+- **bag `gain`/`lose`.** A bag (what `chooseCounter` binds) applies each counter in turn; `lose` without
+  `upTo` fails the whole op if any counter would fall below its min, changing nothing.
+
+### Known gaps / for later slices
+
+- **`pay` / `canPay`** are slice 6; the `$card` variable stays unresolved, and `InterruptAllowed`'s
+  pay-frame guard is dormant (no pay frames exist yet).
+- **Trigger matching in `Emit` (slice 7)** and **per-entity `SeenBy` / Views (slice 8)** remain
+  stubbed, as before; neither affects canonical bytes, and the save-at-every-decision test confirms
+  paused states round-trip exactly.
+- **Entity-granted actions and per-param action binding** are still deferred (`AvailableActions`
+  returns only `def.Actions`; `Bindings` throws on a parameterized action).
+- `chooseCounter`'s `distinct` and `heldBy` multiplicity are implemented but only the unlimited path is
+  fuzzed; the scenario and reload tests cover the common cases.
