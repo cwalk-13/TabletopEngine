@@ -1,0 +1,11 @@
+{
+  "actions": [
+    { "id": "take", "slot": "main",
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseNumber", "min": 1, "max": { "min": [3, { "counter": "pile", "of": "game" }] }, "bind": "n" },
+        { "op": "lose", "from": "game", "counter": "pile", "amount": { "var": "n" } },
+        { "op": "if", "cond": { "eq": [{ "counter": "pile", "of": "game" }, 0] },
+          "then": { "op": "gain", "counter": "wins" } }
+      ] } }
+  ]
+}

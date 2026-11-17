@@ -1,0 +1,7 @@
+{
+  "flow": {
+    "start": "play",
+    "endWhen": [ { "eq": [{ "counter": "pile", "of": "game" }, 0] } ],
+    "phases": [ { "id": "play", "turns": { "first": "a" } } ]
+  }
+}
