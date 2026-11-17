@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using TabletopEngine.Definitions;
 
 namespace TabletopEngine.Core;
@@ -172,30 +171,21 @@ internal static class Legal
     public static ImmutableArray<string> Options(CompiledGame game, GameState state)
     {
         var frame = state.Stack[^1];
-        var node = game.Nodes[frame.Node];
-        var env = EvalEnv.ForFrame(frame);
-        var evaluator = new Evaluator(game, state);
-
-        switch (node.Effect)
+        switch (game.Nodes[frame.Node].Effect)
         {
-            case ChooseNumber chooseNumber:
-                var lo = evaluator.Eval(env, chooseNumber.Min);
-                var hi = evaluator.Eval(env, chooseNumber.Max);
-                if (hi < lo)
-                {
-                    return ImmutableArray<string>.Empty;
-                }
-
-                var keys = ImmutableArray.CreateBuilder<string>(hi - lo + 1);
-                for (var n = lo; n <= hi; n++)
-                {
-                    keys.Add(n.ToString(CultureInfo.InvariantCulture));
-                }
-
-                return keys.ToImmutable();
+            case ChooseEntity:
+            case ChooseCounter:
+            case ChooseNumber:
+            case ChooseBranch:
+                return Choices.Offered(Choices.Plan(game, state, frame));
+            case May:
+            case Repeat { Max: not null }:                         // a non-folding may or repeat-with-max asks yes/no
+                return [Choices.Yes, Choices.No];
+            case ForEach { Order: IterOrder.Chooser }:
+                var (remaining, canStop) = Choices.ForEachOffer(game, state, frame);
+                return canStop ? remaining.Add(Choices.Done) : remaining;
             default:
-                throw new NotSupportedException(
-                    $"Options for '{node.Effect.GetType().Name}' arrive with the remaining choice ops (slice 5).");
+                throw new NotSupportedException($"No options for '{game.Nodes[frame.Node].Effect.GetType().Name}'.");
         }
     }
 

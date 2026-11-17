@@ -575,7 +575,9 @@ internal sealed class Machine
             Seq seq => HandleSeq(seq, node, frame),
             If ifEffect => HandleIf(ifEffect, node, frame),
             Let let => HandleLet(let, frame),
-            ChooseNumber chooseNumber => HandleChooseNumber(chooseNumber, node, frame),
+            May may => HandleMay(may, node, frame),
+            ChooseEntity or ChooseCounter or ChooseNumber => HandleChoice(node, frame),
+            ChooseBranch chooseBranch => HandleChooseBranch(chooseBranch, node, frame),
             Gain gain => HandleGain(gain, frame),
             Lose lose => HandleLose(lose, frame),
             Set set => HandleSet(set, frame),
@@ -678,69 +680,209 @@ internal sealed class Machine
         throw new InvalidOperationException("A let has no value field.");
     }
 
-    private Step HandleChooseNumber(ChooseNumber chooseNumber, Node node, Frame frame)
+    /// <summary>The pick loop shared by chooseEntity, chooseCounter and chooseNumber: auto-picks
+    /// forced options within one step, asks only when a real choice remains, binds on completion and
+    /// fails when the count cannot be met or a folded `may` is skipped.
+    /// docs/engine-design/03-op-reference.md, "Choice ops".</summary>
+    private Step HandleChoice(Node node, Frame frame)
     {
-        var env = EvalEnv.ForFrame(frame);
-        var evaluator = new Evaluator(_game, _state);
-        var lo = evaluator.Eval(env, chooseNumber.Min);
-        var hi = evaluator.Eval(env, chooseNumber.Max);
-
-        foreach (var pick in frame.Picks)
+        var picks = frame.Picks;
+        if (picks.Count > 0)
         {
-            if (int.TryParse(pick, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= lo && value <= hi)
+            if (picks[^1] == Choices.Skip)
             {
-                var bound = new Value(ValueKind.Number, value, null, ImmutableArray<EntityId>.Empty, null);
-                return new Done(frame with { Vars = frame.Vars.SetItem(chooseNumber.Bind, bound) });
+                return new Fail();
+            }
+
+            if (picks[^1] == Choices.Done)
+            {
+                return BindChoice(node, frame with { Picks = picks });
             }
         }
 
-        if (hi < lo)
+        while (true)
         {
-            return new Fail();
-        }
+            var plan = Choices.Plan(_game, _state, frame with { Picks = picks });
+            if (plan.Picked.Length >= plan.Hi || plan.Options.Length == 0)
+            {
+                return plan.Picked.Length < plan.Lo ? new Fail() : BindChoice(node, frame with { Picks = picks });
+            }
 
-        if (lo == hi)
-        {
-            var forced = lo.ToString(CultureInfo.InvariantCulture);
-            EmitChoiceForced(ResolveWho(chooseNumber.Who, frame), forced);
-            return HandleChooseNumber(chooseNumber, node, frame with { Picks = frame.Picks.Add(forced) });
-        }
+            if (!plan.CanStop && !plan.CanSkip && plan.Options.Length == 1)
+            {
+                EmitChoiceForced(plan.Who, plan.Options[0]);
+                picks = picks.Add(plan.Options[0]);
+                continue;
+            }
 
-        var asker = ResolveWho(chooseNumber.Who, frame);
-        return new Ask(frame, new Decision(asker, DecisionKind.Choice, node.Id, chooseNumber.Prompt));
+            return new Ask(frame with { Picks = picks }, new Decision(plan.Who, DecisionKind.Choice, node.Id, PromptOf(node.Effect)));
+        }
     }
+
+    private Step BindChoice(Node node, Frame frame)
+    {
+        var real = Choices.StripReserved(frame.Picks);
+        var value = node.Effect switch
+        {
+            ChooseEntity => new Value(ValueKind.Entities, 0, null, real.Select(EntityIdFormat.Parse).ToImmutableArray(), null),
+            ChooseNumber => new Value(ValueKind.Number, real.Length > 0 ? int.Parse(real[0], CultureInfo.InvariantCulture) : 0, null, ImmutableArray<EntityId>.Empty, null),
+            ChooseCounter => new Value(ValueKind.Bag, 0, null, ImmutableArray<EntityId>.Empty, CountBag(real)),
+            _ => throw new InvalidOperationException("BindChoice on an op that binds no value."),
+        };
+
+        return new Done(frame with { Vars = frame.Vars.SetItem(BindName(node.Effect), value) });
+    }
+
+    private Step HandleChooseBranch(ChooseBranch branch, Node node, Frame frame)
+    {
+        if (frame.Pc == 0)
+        {
+            var picks = frame.Picks;
+            if (picks.Count > 0)
+            {
+                if (picks[^1] == Choices.Skip)
+                {
+                    return new Fail();
+                }
+
+                if (picks[^1] == Choices.Done)
+                {
+                    return StartBranches(branch, node, frame with { Picks = picks });
+                }
+            }
+
+            while (true)
+            {
+                var plan = Choices.Plan(_game, _state, frame with { Picks = picks });
+                if (plan.Picked.Length >= plan.Hi || plan.Options.Length == 0)
+                {
+                    return plan.Picked.Length < plan.Lo ? new Fail() : StartBranches(branch, node, frame with { Picks = picks });
+                }
+
+                if (!plan.CanStop && !plan.CanSkip && plan.Options.Length == 1)
+                {
+                    EmitChoiceForced(plan.Who, plan.Options[0]);
+                    picks = picks.Add(plan.Options[0]);
+                    continue;
+                }
+
+                return new Ask(frame with { Picks = picks }, new Decision(plan.Who, DecisionKind.Choice, node.Id, branch.Prompt));
+            }
+        }
+
+        // Running the chosen branches, in pick order (branch 0 was pushed by StartBranches).
+        var chosen = Choices.StripReserved(frame.Picks);
+        return frame.Pc < chosen.Length
+            ? new Push(frame with { Pc = frame.Pc + 1 }, Child(frame, BranchNode(branch, node, chosen[frame.Pc])))
+            : new Done(frame);
+    }
+
+    private Step StartBranches(ChooseBranch branch, Node node, Frame frame)
+    {
+        var chosen = Choices.StripReserved(frame.Picks);
+        return chosen.Length == 0
+            ? new Done(frame)
+            : new Push(frame with { Pc = 1 }, Child(frame, BranchNode(branch, node, chosen[0])));
+    }
+
+    private static int BranchNode(ChooseBranch branch, Node node, string branchId)
+    {
+        for (var i = 0; i < branch.Options.Length; i++)
+        {
+            if (branch.Options[i].Id == branchId)
+            {
+                return node.Children[i];
+            }
+        }
+
+        throw new InvalidOperationException($"No branch '{branchId}'.");
+    }
+
+    private Step HandleMay(May may, Node node, Frame frame)
+    {
+        if (frame.Pc == 0)
+        {
+            if (node.FoldsIntoChoice)
+            {
+                return new Push(frame with { Pc = 1 }, Child(frame, node.Children[0], skippable: true));
+            }
+
+            return new Ask(frame with { Pc = 2 }, new Decision(ResolveWho(may.Who, frame), DecisionKind.Choice, node.Id, may.Prompt));
+        }
+
+        if (frame.Pc == 2)
+        {
+            return frame.Picks.Count > 0 && frame.Picks[^1] == Choices.Yes
+                ? new Push(frame with { Pc = 1 }, Child(frame, node.Children[0]))
+                : new Done(frame);
+        }
+
+        return new Done(frame);                                // Pc 1: the effect returned (a skip unwinds past the may)
+    }
+
+    private static ImmutableSortedDictionary<string, int> CountBag(ImmutableArray<string> ids)
+    {
+        var bag = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            bag[id] = bag.TryGetValue(id, out var count) ? count + 1 : 1;
+        }
+
+        return bag.ToImmutable();
+    }
+
+    private static string BindName(Effect effect) => effect switch
+    {
+        ChooseEntity ce => ce.Bind,
+        ChooseNumber cn => cn.Bind,
+        ChooseCounter cc => cc.Bind,
+        _ => throw new InvalidOperationException("That op binds no name."),
+    };
+
+    private static string? PromptOf(Effect effect) => effect switch
+    {
+        ChooseEntity ce => ce.Prompt,
+        ChooseNumber cn => cn.Prompt,
+        ChooseCounter cc => cc.Prompt,
+        ChooseBranch cb => cb.Prompt,
+        _ => null,
+    };
 
     private Step HandleGain(Gain gain, Frame frame)
     {
-        if (gain.Bag is not null)
-        {
-            throw new NotSupportedException("gain from a counter bag arrives with chooseCounter (slice 5).");
-        }
-
         var env = EvalEnv.ForFrame(frame);
         var evaluator = new Evaluator(_game, _state);
         var holder = evaluator.ResolveHolder(env, gain.To ?? SelfHolder);
-        var counterId = evaluator.ResolveCounterId(env, gain.Counter ?? throw new InvalidOperationException("gain has neither counter nor bag."));
-
-        if (holder is null || !evaluator.HolderExists(holder) || !evaluator.ScopeAllows(counterId, holder))
+        if (holder is null || !evaluator.HolderExists(holder))
         {
             EmitFizzle("gain", "holderCannotHold");
             return new Done(frame);
         }
 
-        var amount = gain.Amount is { } a ? evaluator.Eval(env, a) : 1;
-        if (amount <= 0)
+        if (gain.Bag is { } bagName)
         {
-            return new Done(frame);                         // nothing to add; emits nothing
+            foreach (var (counterId, amount) in LookupBag(env, bagName))
+            {
+                if (amount > 0 && evaluator.ScopeAllows(counterId, holder))
+                {
+                    ApplyCounterDelta(evaluator, holder, counterId, amount);
+                }
+            }
+
+            return new Done(frame);
         }
 
-        var old = evaluator.ReadCounter(holder, counterId);
-        var max = _game.Counters[counterId].Max;
-        var updated = max is { } cap ? Math.Min(old + amount, cap) : old + amount;
-        if (updated != old)
+        var single = evaluator.ResolveCounterId(env, gain.Counter ?? throw new InvalidOperationException("gain has neither counter nor bag."));
+        if (!evaluator.ScopeAllows(single, holder))
         {
-            WriteCounter(holder, counterId, updated);
-            EmitCounterChanged(holder, counterId, updated - old, updated);
+            EmitFizzle("gain", "holderCannotHold");
+            return new Done(frame);
+        }
+
+        var add = gain.Amount is { } a ? evaluator.Eval(env, a) : 1;
+        if (add > 0)
+        {
+            ApplyCounterDelta(evaluator, holder, single, add);
         }
 
         return new Done(frame);
@@ -748,51 +890,72 @@ internal sealed class Machine
 
     private Step HandleLose(Lose lose, Frame frame)
     {
-        if (lose.Bag is not null)
-        {
-            throw new NotSupportedException("lose of a counter bag arrives with chooseCounter (slice 5).");
-        }
-
         var env = EvalEnv.ForFrame(frame);
         var evaluator = new Evaluator(_game, _state);
         var holder = evaluator.ResolveHolder(env, lose.From ?? SelfHolder);
-        var counterId = evaluator.ResolveCounterId(env, lose.Counter ?? throw new InvalidOperationException("lose has neither counter nor bag."));
-
         if (holder is null || !evaluator.HolderExists(holder))
         {
             EmitFizzle("lose", "missingHolder");
             return new Done(frame);
         }
 
-        var amount = lose.Amount is { } a ? evaluator.Eval(env, a) : 1;
-        var old = evaluator.ReadCounter(holder, counterId);
-        var floor = _game.Counters[counterId].Min;
-
-        if (lose.UpTo)
+        if (lose.Bag is { } bagName)
         {
-            var updated = Math.Max(old - amount, floor);
-            if (updated != old)
+            var entries = LookupBag(env, bagName).ToList();
+            if (!lose.UpTo)
             {
-                WriteCounter(holder, counterId, updated);
-                EmitCounterChanged(holder, counterId, updated - old, updated);
+                foreach (var (counterId, amount) in entries)
+                {
+                    if (evaluator.ReadCounter(holder, counterId) - amount < _game.Counters[counterId].Min)
+                    {
+                        return new Fail();                     // any shortfall fails the whole lose, changing nothing
+                    }
+                }
+            }
+
+            foreach (var (counterId, amount) in entries)
+            {
+                if (amount > 0)
+                {
+                    ApplyCounterDelta(evaluator, holder, counterId, -amount);
+                }
             }
 
             return new Done(frame);
         }
 
-        if (old - amount < floor)
+        var single = evaluator.ResolveCounterId(env, lose.Counter ?? throw new InvalidOperationException("lose has neither counter nor bag."));
+        var subtract = lose.Amount is { } a ? evaluator.Eval(env, a) : 1;
+        if (!lose.UpTo && evaluator.ReadCounter(holder, single) - subtract < _game.Counters[single].Min)
         {
-            return new Fail();                              // would fall below min: fail, nothing subtracted
+            return new Fail();                                 // would fall below min: fail, nothing subtracted
         }
 
-        var result = old - amount;
-        if (result != old)
-        {
-            WriteCounter(holder, counterId, result);
-            EmitCounterChanged(holder, counterId, result - old, result);
-        }
-
+        ApplyCounterDelta(evaluator, holder, single, -subtract);
         return new Done(frame);
+    }
+
+    /// <summary>Adds <paramref name="delta"/> (positive for gain, negative for lose) to a counter,
+    /// clamped to its [min, max], emitting one counterChanged when the value changes.</summary>
+    private void ApplyCounterDelta(Evaluator evaluator, Holder holder, string counterId, int delta)
+    {
+        var def = _game.Counters[counterId];
+        var old = evaluator.ReadCounter(holder, counterId);
+        var raw = old + delta;
+        var clamped = raw < def.Min ? def.Min : def.Max is { } max && raw > max ? max : raw;
+        if (clamped != old)
+        {
+            WriteCounter(holder, counterId, clamped);
+            EmitCounterChanged(holder, counterId, clamped - old, clamped);
+        }
+    }
+
+    private IEnumerable<KeyValuePair<string, int>> LookupBag(EvalEnv env, string bagName)
+    {
+        var name = bagName.StartsWith('$') ? bagName[1..] : bagName;
+        return env.Vars.TryGetValue(name, out var value) && value is { Kind: ValueKind.Bag, Bag: { } bag }
+            ? bag
+            : [];
     }
 
     private Step HandleSet(Set set, Frame frame)
@@ -1032,7 +1195,7 @@ internal sealed class Machine
     {
         if (forEach.Order == IterOrder.Chooser)
         {
-            throw new NotSupportedException("forEach in chooser order arrives with slice 5.");
+            return ForEachChooser(forEach, node, frame);
         }
 
         var env = EvalEnv.ForFrame(frame);
@@ -1058,11 +1221,59 @@ internal sealed class Machine
         return new Done(frame);
     }
 
+    /// <summary>Chooser order: the chooser picks the next element, its body runs, and the loop repeats.
+    /// `Pc` is 2*completed + phase (phase 1 = a body just returned); `Picks` holds the processed keys.
+    /// docs/engine-design/03-op-reference.md, forEach; 06-core-loop.md, "Frame protocol".</summary>
+    private Step ForEachChooser(ForEach forEach, Node node, Frame frame)
+    {
+        if (frame.Pc % 2 == 1)
+        {
+            var completedNow = frame.Pc / 2 + 1;                // the body just ran; that iteration is complete
+            return ForEachPick(forEach, node, frame with { Pc = completedNow * 2 }, completedNow);
+        }
+
+        return ForEachPick(forEach, node, frame, frame.Pc / 2);
+    }
+
+    private Step ForEachPick(ForEach forEach, Node node, Frame frame, int completed)
+    {
+        if (frame.Picks.Count > 0 && frame.Picks[^1] == Choices.Done)
+        {
+            return new Done(frame);
+        }
+
+        var picks = Choices.StripReserved(frame.Picks);
+        if (picks.Length > completed)
+        {
+            // A freshly picked element (at index `completed`) is waiting for its body.
+            var child = Child(frame, node.Children[0]) with { Vars = frame.Vars.SetItem(forEach.Bind, ElementValue(forEach.Over, picks[completed])) };
+            return new Push(frame with { Pc = completed * 2 + 1 }, child);
+        }
+
+        var (remaining, canStop) = Choices.ForEachOffer(_game, _state, frame);
+        var hi = forEach.Max is { } mx ? new Evaluator(_game, _state).Eval(EvalEnv.ForFrame(frame), mx) : int.MaxValue;
+        if (completed >= hi || remaining.Length == 0)
+        {
+            return new Done(frame);
+        }
+
+        var who = ResolveWho(forEach.Who, frame);
+        if (!canStop && remaining.Length == 1)
+        {
+            EmitChoiceForced(who, remaining[0]);
+            return ForEachPick(forEach, node, frame with { Picks = frame.Picks.Add(remaining[0]) }, completed);
+        }
+
+        return new Ask(frame, new Decision(who, DecisionKind.Choice, node.Id, forEach.Prompt));
+    }
+
     private Step HandleRepeat(Repeat repeat, Node node, Frame frame)
     {
         if (repeat.Max is not null)
         {
-            throw new NotSupportedException("repeat with max arrives with slice 5.");
+            // Each iteration is optional, as if wrapped in `may`: a folded repeat lets the first
+            // choice offer `skip`; otherwise each iteration is a yes/no. A skip or decline ends the loop.
+            return node.FoldsIntoChoice ? RepeatMaxFolding(repeat, node, frame) : RepeatMaxOptional(repeat, node, frame);
         }
 
         if (repeat.Times is null)
@@ -1086,6 +1297,56 @@ internal sealed class Machine
         var total = int.Parse(frame.Picks[0], CultureInfo.InvariantCulture);
         return frame.Pc < total
             ? new Push(frame with { Pc = frame.Pc + 1 }, Child(frame, node.Children[0]))
+            : new Done(frame);
+    }
+
+    private Step RepeatMaxFolding(Repeat repeat, Node node, Frame frame)
+    {
+        if (frame.Pc == 0)
+        {
+            var cap = new Evaluator(_game, _state).Eval(EvalEnv.ForFrame(frame), repeat.Max!);
+            if (cap <= 0)
+            {
+                return new Done(frame);
+            }
+
+            return new Push(
+                frame with { Pc = 1, Picks = ImmutableList.Create(cap.ToString(CultureInfo.InvariantCulture)) },
+                Child(frame, node.Children[0], skippable: true));
+        }
+
+        var total = int.Parse(frame.Picks[0], CultureInfo.InvariantCulture);
+        return frame.Pc < total
+            ? new Push(frame with { Pc = frame.Pc + 1 }, Child(frame, node.Children[0], skippable: true))
+            : new Done(frame);
+    }
+
+    private Step RepeatMaxOptional(Repeat repeat, Node node, Frame frame)
+    {
+        if (frame.Picks.IsEmpty)
+        {
+            var cap0 = new Evaluator(_game, _state).Eval(EvalEnv.ForFrame(frame), repeat.Max!);
+            if (cap0 <= 0)
+            {
+                return new Done(frame);
+            }
+
+            var first = ImmutableList.Create(cap0.ToString(CultureInfo.InvariantCulture));
+            return new Ask(frame with { Picks = first }, new Decision(ResolveWho(repeat.Who, frame), DecisionKind.Choice, node.Id, null));
+        }
+
+        var cap = int.Parse(frame.Picks[0], CultureInfo.InvariantCulture);
+        var started = frame.Pc;
+        if (frame.Picks.Count == 1)                            // no pending answer: ask about the next iteration
+        {
+            return started >= cap
+                ? new Done(frame)
+                : new Ask(frame, new Decision(ResolveWho(repeat.Who, frame), DecisionKind.Choice, node.Id, null));
+        }
+
+        // An answer sits at Picks[1]; consume it (clearing it back to just the cap).
+        return frame.Picks[1] == Choices.Yes
+            ? new Push(frame with { Pc = started + 1, Picks = ImmutableList.Create(frame.Picks[0]) }, Child(frame, node.Children[0]))
             : new Done(frame);
     }
 
@@ -1178,25 +1439,8 @@ internal sealed class Machine
         }
     }
 
-    private ImmutableArray<string> EvaluateIterable(EvalEnv env, Iterable over)
-    {
-        if (over.Players)
-        {
-            return _game.Seats.Select(seat => seat.Value).ToImmutableArray();
-        }
-
-        if (over.Counters is { } group)
-        {
-            return _game.Def.CounterGroups.TryGetValue(group, out var ids) ? ids : ImmutableArray<string>.Empty;
-        }
-
-        if (over.Entities is { } target)
-        {
-            return new Evaluator(_game, _state).ResolveTarget(env, target).Select(EntityIdFormat.Format).ToImmutableArray();
-        }
-
-        return ImmutableArray<string>.Empty;
-    }
+    private ImmutableArray<string> EvaluateIterable(EvalEnv env, Iterable over) =>
+        Choices.IterableKeys(_game, _state, env, over);
 
     private static Value ElementValue(Iterable over, string key)
     {

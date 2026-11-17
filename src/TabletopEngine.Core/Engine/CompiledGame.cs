@@ -187,7 +187,7 @@ internal static class GameLoader
         }
 
         var nodes = builders
-            .Select(b => new Node(b.Id, b.Effect, b.Path, b.Children, FoldsIntoChoice: false))
+            .Select(b => new Node(b.Id, b.Effect, b.Path, b.Children, Folds(b.Effect, def)))
             .ToImmutableArray();
 
         // Subtree sizes: children always have higher ids (preorder), so one pass from the last node up.
@@ -234,5 +234,40 @@ internal static class GameLoader
             SetupStepNodes = setupNodes.ToImmutable(),
             PhaseIndexById = phaseIndex.ToImmutable(),
         };
+    }
+
+    /// <summary>Whether a <c>may</c> or a <c>repeat</c>-with-<c>max</c> folds its skip into the first
+    /// choice it reaches instead of asking separately. The walk follows the first step of a <c>seq</c>,
+    /// a <c>call</c> into its procedure, and a nested <c>may</c> / <c>repeat</c>-with-<c>max</c>, and
+    /// folds when it lands on a choice op or a <c>pay</c>. docs/engine-design/06-core-loop.md,
+    /// "Folding".</summary>
+    private static bool Folds(Effect effect, GameDefinition def) => effect switch
+    {
+        May may => FirstIsChoiceOrPay(may.Effect, def, []),
+        Repeat { Max: not null } repeat => FirstIsChoiceOrPay(repeat.Effect, def, []),
+        _ => false,
+    };
+
+    private static bool FirstIsChoiceOrPay(Effect effect, GameDefinition def, List<string> visitingProcedures) => effect switch
+    {
+        ChooseEntity or ChooseCounter or ChooseNumber or ChooseBranch or Pay => true,
+        Seq s => s.Steps.Length > 0 && FirstIsChoiceOrPay(s.Steps[0], def, visitingProcedures),
+        May may => FirstIsChoiceOrPay(may.Effect, def, visitingProcedures),
+        Repeat { Max: not null } repeat => FirstIsChoiceOrPay(repeat.Effect, def, visitingProcedures),
+        Call call => FollowCall(call, def, visitingProcedures),
+        _ => false,
+    };
+
+    private static bool FollowCall(Call call, GameDefinition def, List<string> visitingProcedures)
+    {
+        if (visitingProcedures.Contains(call.Procedure) || !def.Procedures.TryGetValue(call.Procedure, out var proc))
+        {
+            return false;                                    // a cycle (validation rejects these) or an unknown procedure
+        }
+
+        visitingProcedures.Add(call.Procedure);
+        var folds = FirstIsChoiceOrPay(proc.Effect, def, visitingProcedures);
+        visitingProcedures.RemoveAt(visitingProcedures.Count - 1);
+        return folds;
     }
 }
