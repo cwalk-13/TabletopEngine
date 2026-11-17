@@ -157,3 +157,92 @@ Run from repo root (`TabletopEngine.slnx`).
   entity-list and zone bindings are slice 4.
 - `MaxActionsPerGame` is not enforced in `Apply`/`Run` (the pseudocode counts only steps, stack depth
   and triggers per action); it belongs to the simulator (slice 9) if anywhere.
+
+## Slice 4 (Agent B) — 2026-11-17, branch `engine/slices-3-5`
+
+**Status:** build + tests green (Debug and Release). 144 tests pass (Core 35, Definitions 108,
+EverdellDuo 1) — the 19 new Core tests are the slice-4 proof. No public engine surface changed; the
+work is new op handlers, evaluator and two fixtures.
+
+### Build / test commands
+
+```
+dotnet build
+dotnet test
+```
+
+Run from repo root.
+
+### Public surface added
+
+- `Pcg32.NextBelow(RngState, uint) -> (RngState, uint)` (Core): the unbiased bounded draw behind
+  `roll` and the Fisher-Yates `shuffle`. No other public type changed — `GameEngine`/`GameJson` are as
+  in slice 3. `GameEngine.NewGame` now instantiates setup components, and `Apply` runs the new ops.
+- Two fixture games: `games/pig/` (dice) and `games/high-card/` (a hidden deck and two hidden hands).
+- Internal: `CompiledGame` gained `Entities` (the loader-merged entities), `AbilityNode`,
+  `ProcedureNode`, `SubtreeSize` and `ZonesById`. `Evaluator` gained selector/target/zone resolution
+  and the entity expressions. `Machine` gained handlers for `move`, `attach`, `shuffle`, `refill`,
+  `reveal`, `roll`, `emit`, `forEach` (fixed), `repeat` (times), `call`, `invoke`, plus component
+  instantiation, zone mechanics and the event builders.
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **Archetypes are merged by the definition loader, not the engine.** `ArchetypeMerge.Apply`
+  (DefinitionReader) already merges archetypes into `GameDefinition.Entities` at parse time, keeping
+  `Extends` only as provenance. `GameLoader` uses `def.Entities` as-is; re-merging would duplicate
+  inherited abilities. (02-types.md, "Archetype merge".)
+- **forEach-fixed / repeat-times frame encoding.** At `Pc` 0 the iterable (or count) is evaluated into
+  `Picks` and element 0 / iteration 1 is pushed with `Pc` set to 1; at `Pc` k, element/iteration k runs,
+  or the op is `Done` once k reaches the count. forEach fixes its element keys in `Picks` at the first
+  step and does not re-evaluate `over`. (06-core-loop.md, "Frame protocol".)
+- **call / invoke fresh scope.** Both push a plain (non-root) frame whose node id comes from
+  `ProcedureNode` / `AbilityNode` (not `node.Children`); its Vars are only the evaluated args (call) or
+  empty (invoke), with `$this` inherited and `$you` from `as`. `PopAndHandBack` already hands nothing
+  back across a Call/Invoke parent (slice 3), so the callee's scope does not leak. (03-op-reference.md.)
+- **invoke re-entrancy / selector `has`.** "not already on the stack for that entity" is
+  `IsAbilityResolving`: the ability's root node and its `SubtreeSize` give a node-id range, and the
+  entity is resolving if any stack frame has `This == entity` and a node in that range. The invoke
+  frame still stores the resolved target in `Picks[0]` per the protocol. The full A→B→A block is
+  slice 7's proof. (02-types.md Selectors; 03-op-reference.md invoke.)
+- **A bare `$var` holder** (e.g. `gain ... to "$p"` for a forEach seat) is routed by the bound value's
+  kind — a Player value to a seat holder, an Entities value to an entity holder — not always read as an
+  entity. (02-types.md, HolderRef.)
+- **Component ids / owners.** `NewGame` creates components in order (ids 1..N); a component in a
+  per-player zone (PerSeat, or an explicit `base:seat` zone) is owned by that seat, one in a shared zone
+  has no owner; a Slots zone takes the lowest empty slot. (06-core-loop.md, NewGame.)
+- **Fizzle vs skip (slice-4 ops).** move/attach into a Slots-full zone, or onto an entity already in the
+  destination, skip that entity silently; an empty `what` or unknown zone fizzles (a `fizzled` event);
+  `shuffle` of fewer than two entities leaves the zone alone and does not advance the RNG; `roll` with
+  `sides < 1` and `invoke` of a missing/absent/already-resolving ability fizzle. (03-op-reference.md,
+  "Fizzle versus fail".)
+
+### Fixtures
+
+- **Pig** (`games/pig/`): a commit-to-N-rolls press-your-luck variant. `take` picks `rolls` (1–6) with
+  `chooseNumber`, then `repeat times` rolls a d6 each iteration; a 1 busts the turn's `pot` (a `busted`
+  flag stops further adds), otherwise the roll is added; the pot banks into `score`. Flow ends when a
+  seat reaches 30. Exercises `roll`, `repeat`-times, `chooseNumber`, `if`, `set`/`gain`. Invariants:
+  `pot`/`score` non-negative.
+- **High Card** (`games/high-card/`): 12 ranked cards (`card1..card6`, two copies) are created in a
+  hidden `deck`, shuffled, and dealt six to each hidden `hand` with `repeat`+`forEach`+`move`. Each
+  turn `reveal` plays 1–2 of the player's top cards to a public `played` pile and reveals them; the
+  phase ends when both hands empty. Score is the summed rank of a seat's played pile. Exercises
+  components, `shuffle`, `move`, `reveal`, `forEach`-fixed, selectors (`zone`/`top`/`anyOf`) and the
+  entity expressions (`count`, `sum`, `prop`, `exists`). Invariant: the 12 cards are conserved across
+  all zones.
+
+### Known gaps / for later slices
+
+- **`SeenBy` is still "every seat"** and trigger matching in `Emit` is still a no-op. High Card has
+  hidden zones, but slice 4 does not test visibility; per-entity `SeenBy` (`SeatsThatSee`) and
+  `ViewEvents` are slice 8, trigger matching slice 7. Events are not canonical state, so neither
+  affects replay bytes (both fixtures' records replay to identical bytes).
+- **`Node.FoldsIntoChoice` is still false for every node.** may-folding, `repeat`-with-`max`,
+  `forEach`-chooser, `chooseEntity`/`chooseCounter`/`chooseBranch`, the pick loop and the unwind table
+  are slice 5. `forEach` chooser order and `repeat` with `max` throw `NotSupportedException`.
+- **Entity-granted actions (`ActionAbility`) and per-param candidate binding** are still not
+  implemented: `AvailableActions` returns only `def.Actions`, and `Bindings` throws on a parameterized
+  action. Slice-4 actions are parameterless and reach entities through selectors. (The interchangeable-
+  binding collapse comes with per-param binding.)
+- **`pay` / `canPay`** remain slice 6; the `$card` entity variable stays unresolved until then.
+- **`gain`/`lose` from a counter `bag`** throw until `chooseCounter` (slice 5) can produce a bag.
