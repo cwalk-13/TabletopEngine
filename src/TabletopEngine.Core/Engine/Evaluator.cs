@@ -33,18 +33,18 @@ internal sealed record PlayerHolder(PlayerId Player) : Holder;
 
 internal sealed record EntityHolder(EntityId Entity) : Holder;
 
-/// <summary>Pure evaluation of expressions, conditions and references over a read-only state.
-/// Conditions and expressions never produce a new state. docs/engine-design/02-types.md,
-/// "Expressions" and "Conditions".</summary>
-/// <remarks>Slice 3 evaluates the counter, arithmetic and boolean vocabulary that flow and the
-/// implemented ops need. The entity- and selector-shaped forms (<c>count</c> over a selector,
-/// <c>sum</c>, <c>groups</c>, <c>prop</c>, <c>value</c>, <c>exists</c> over a selector,
-/// <c>holds</c>, <c>canPay</c>, and host/selector references) throw until selectors (slice 4),
-/// costs (slice 6) land. No slice-3 fixture reaches them.</remarks>
+/// <summary>Pure evaluation of expressions, conditions, selectors and references over a read-only
+/// state. Conditions and expressions never produce a new state. docs/engine-design/02-types.md,
+/// "Expressions", "Conditions" and "Selectors".</summary>
+/// <remarks>Slice 4 implements the entity/selector vocabulary. <c>canPay</c> (slice 6) and the
+/// <c>$card</c> variable (set inside a cost modifier, slice 6) remain deferred; everything else is
+/// evaluated.</remarks>
 internal sealed class Evaluator(CompiledGame game, GameState state)
 {
     private readonly CompiledGame _game = game;
     private readonly GameState _state = state;
+
+    // ---- Expressions ---------------------------------------------------------------------
 
     public int Eval(EvalEnv env, Expr expr) => expr switch
     {
@@ -54,9 +54,12 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         CounterSumExpr cs => CounterGroup(cs.Group).Sum(id => ReadCounterOrZero(env, cs.Of, id)),
         CounterTypesExpr ct => CounterGroup(ct.Group).Count(id => ReadCounterOrZero(env, ct.Of, id) >= ct.Min),
         CountExpr co => CountTarget(env, co.Of),
+        SumExpr sum => ResolveTarget(env, sum.Over).Sum(e => Eval(env with { It = e }, sum.Each)),
+        GroupsExpr groups => CountGroups(env, groups),
+        PropExpr prop => GetProp(ResolveEntity(env, prop.Of), prop.Prop)?.Number ?? 0,
+        ValueExpr value => EvalNamedValue(env, value),
         ArithExpr ar => Arith(env, ar),
-        _ => throw new NotSupportedException(
-            $"Expression '{expr.GetType().Name}' is not evaluated until a later slice (selectors: slice 4)."),
+        _ => throw new NotSupportedException($"Expression '{expr.GetType().Name}' is not evaluated yet."),
     };
 
     public bool Holds(EvalEnv env, Condition condition) => condition switch
@@ -66,9 +69,9 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         NotCond not => !Holds(env, not.Of),
         CompareCond cmp => Compare(cmp.Op, Eval(env, cmp.Left), Eval(env, cmp.Right)),
         ExistsCond exists => CountTarget(env, exists.Of) > 0,
+        HoldsCond holds => EvalHolds(env, holds),
         SamePlayerCond same => ResolvePlayer(env, same.A) is { } a && ResolvePlayer(env, same.B) is { } b && a.Equals(b),
-        _ => throw new NotSupportedException(
-            $"Condition '{condition.GetType().Name}' is not evaluated until a later slice (selectors: slice 4; canPay: slice 6)."),
+        _ => throw new NotSupportedException($"Condition '{condition.GetType().Name}' is not evaluated yet (canPay: slice 6)."),
     };
 
     private int Arith(EvalEnv env, ArithExpr ar)
@@ -128,8 +131,62 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
             };
         }
 
-        throw new NotSupportedException("Counting a selector target is not supported until selectors (slice 4).");
+        return ResolveTarget(env, target).Length;
     }
+
+    private int CountGroups(EvalEnv env, GroupsExpr groups)
+    {
+        var counts = new List<(PropValue Key, int Count)>();
+        foreach (var entity in ResolveTarget(env, groups.Over))
+        {
+            if (GetProp(entity, groups.By) is not { } key)
+            {
+                continue;
+            }
+
+            var index = counts.FindIndex(pair => pair.Key.Equals(key));
+            if (index < 0)
+            {
+                counts.Add((key, 1));
+            }
+            else
+            {
+                counts[index] = (key, counts[index].Count + 1);
+            }
+        }
+
+        return counts.Count(pair => pair.Count >= groups.Min);
+    }
+
+    private int EvalNamedValue(EvalEnv env, ValueExpr value)
+    {
+        if (ResolveEntity(env, value.Of) is not { } entity || !_state.Entities.TryGetValue(entity, out var instance))
+        {
+            return 0;
+        }
+
+        return _game.Entities.TryGetValue(instance.Def, out var def) && def.Values.TryGetValue(value.Name, out var expr)
+            ? Eval(env with { This = entity }, expr)
+            : 0;
+    }
+
+    private bool EvalHolds(EvalEnv env, HoldsCond holds)
+    {
+        if (ResolveEntity(env, holds.Of) is not { } entity || !_state.Entities.TryGetValue(entity, out var instance))
+        {
+            return false;                                   // false when 'of' resolves to no entity
+        }
+
+        if (!_game.Entities.TryGetValue(instance.Def, out var def) || !def.Conditions.TryGetValue(holds.Name, out var condition))
+        {
+            return true;                                    // true when the entity defines no such condition
+        }
+
+        var you = holds.For is { } forRef ? ResolvePlayer(env, forRef) ?? env.You : env.You;
+        return Holds(env with { This = entity, You = you }, condition);
+    }
+
+    // ---- Counters ------------------------------------------------------------------------
 
     private ImmutableArray<string> CounterGroup(string group) =>
         _game.Def.CounterGroups.TryGetValue(group, out var ids) ? ids : ImmutableArray<string>.Empty;
@@ -214,13 +271,44 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
             return GameHolder.Instance;
         }
 
-        if (IsPlayerName(name))
+        if (name is "$you" or "$opponent" or "$active")
         {
             return ResolvePlayer(env, new PlayerRef(name, null, null, null)) is { } p ? new PlayerHolder(p) : null;
         }
 
+        if (name is "$this" or "$it" or "$card")
+        {
+            return ResolveEntity(env, new EntityRef(name, null, null)) is { } e ? new EntityHolder(e) : null;
+        }
+
+        if (name.StartsWith('$'))
+        {
+            // A bound variable: route by what it holds — a seat or an entity.
+            if (env.Vars.TryGetValue(name[1..], out var value))
+            {
+                if (value.Kind == ValueKind.Player && value.Text is { } seat)
+                {
+                    return new PlayerHolder(new PlayerId(seat));
+                }
+
+                if (value.Kind == ValueKind.Entities && value.Entities.Length > 0)
+                {
+                    return new EntityHolder(value.Entities[0]);
+                }
+            }
+
+            return null;
+        }
+
+        if (_game.Seats.Contains(new PlayerId(name)))
+        {
+            return new PlayerHolder(new PlayerId(name));
+        }
+
         return ResolveEntity(env, new EntityRef(name, null, null)) is { } namedEntity ? new EntityHolder(namedEntity) : null;
     }
+
+    // ---- Players and entities ------------------------------------------------------------
 
     public PlayerId? ResolvePlayer(EvalEnv env, PlayerRef player)
     {
@@ -229,14 +317,14 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
             return ResolveEntity(env, ownerOf) is { } e && _state.Entities.TryGetValue(e, out var entity) ? entity.Owner : null;
         }
 
+        if (player.ZoneOwnerOf is { } zoneOwnerOf)
+        {
+            return ResolveEntity(env, zoneOwnerOf) is { } e && _state.Entities.TryGetValue(e, out var entity) ? ZoneOwner(entity.Zone) : null;
+        }
+
         if (player.OpponentOf is { } opponentOf)
         {
             return ResolvePlayer(env, opponentOf) is { } other ? OtherSeat(other) : null;
-        }
-
-        if (player.ZoneOwnerOf is not null)
-        {
-            throw new NotSupportedException("zoneOwnerOf is not resolved until zones carry owners (slice 4).");
         }
 
         var name = player.Name ?? throw new InvalidOperationException("A player reference is empty.");
@@ -263,9 +351,15 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
 
     public EntityId? ResolveEntity(EvalEnv env, EntityRef entity)
     {
-        if (entity.HostOf is not null || entity.The is not null)
+        if (entity.HostOf is { } hostOf)
         {
-            throw new NotSupportedException("hostOf and selector entity references are not resolved until selectors (slice 4).");
+            return ResolveEntity(env, hostOf) is { } e && _state.Entities.TryGetValue(e, out var instance) ? instance.Host : null;
+        }
+
+        if (entity.The is { } selector)
+        {
+            var matches = ResolveSelector(env, selector);
+            return matches.Length > 0 ? matches[0] : null;
         }
 
         var variable = entity.Var ?? throw new InvalidOperationException("An entity reference is empty.");
@@ -302,26 +396,345 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         return null;
     }
 
-    private bool IsPlayerName(string name)
+    private PlayerId? ZoneOwner(ZoneId zone)
     {
-        if (name is "$you" or "$opponent" or "$active")
-        {
-            return true;
-        }
-
-        if (name is "$this" or "$it" or "$card")
-        {
-            return false;
-        }
-
-        if (name.StartsWith('$'))
-        {
-            // A bound variable: a player if it is bound to a player value, otherwise treat as an entity.
-            return false;
-        }
-
-        return _game.Seats.Contains(new PlayerId(name));
+        var (baseId, suffix) = SplitZone(zone.Value);
+        return suffix is { } seat && _game.ZonesById.TryGetValue(baseId, out var def) && def.Per == ZoneOwnership.Player
+            ? new PlayerId(seat)
+            : null;
     }
 
+    // ---- Targets, selectors and zones ----------------------------------------------------
+
+    public ImmutableArray<EntityId> ResolveTarget(EvalEnv env, Target target)
+    {
+        if (target.Var is { } variable)
+        {
+            return env.Vars.TryGetValue(StripSigil(variable), out var value) && value.Kind == ValueKind.Entities
+                ? value.Entities
+                : ImmutableArray<EntityId>.Empty;
+        }
+
+        return target.Select is { } selector ? ResolveSelector(env, selector) : ImmutableArray<EntityId>.Empty;
+    }
+
+    public ImmutableArray<EntityId> ResolveSelector(EvalEnv env, Selector selector)
+    {
+        List<EntityId> result;
+        var fromRefOrAnyOf = false;
+
+        if (selector.Ref is { } refName)
+        {
+            result = _game.Def.Selectors.TryGetValue(refName, out var named)
+                ? [.. ResolveSelector(env, named)]
+                : [];
+            fromRefOrAnyOf = true;
+        }
+        else if (!selector.AnyOf.IsEmpty)
+        {
+            result = [];
+            foreach (var part in selector.AnyOf)
+            {
+                foreach (var id in ResolveTarget(env, part))
+                {
+                    if (!result.Contains(id))
+                    {
+                        result.Add(id);
+                    }
+                }
+            }
+
+            fromRefOrAnyOf = true;
+        }
+        else if (!selector.Zone.IsEmpty)
+        {
+            result = EntitiesInZones(env, selector.Zone);
+        }
+        else
+        {
+            result = [.. _state.Entities.Keys];             // all entities, in id order
+        }
+
+        if (fromRefOrAnyOf && !selector.Zone.IsEmpty)
+        {
+            var zones = ResolveZoneSet(env, selector.Zone);
+            result = result.Where(e => zones.Contains(_state.Entities[e].Zone)).ToList();
+        }
+
+        if (!selector.Kind.IsEmpty)
+        {
+            result = result.Where(e => KindOf(e) is { } k && selector.Kind.Contains(k)).ToList();
+        }
+
+        foreach (var (prop, match) in selector.Where)
+        {
+            result = result.Where(e => MatchesProp(env, e, prop, match)).ToList();
+        }
+
+        if (selector.Owner is { } ownerRef)
+        {
+            var owner = ResolvePlayer(env, ownerRef);
+            result = result.Where(e => NullableSeatEquals(_state.Entities[e].Owner, owner)).ToList();
+        }
+
+        if (selector.Has is { } hasAbility)
+        {
+            result = result.Where(e => CarriesAbility(e, hasAbility) && !IsAbilityResolving(e, hasAbility)).ToList();
+        }
+
+        if (selector.HostedBy is { } hostedBy)
+        {
+            var host = ResolveEntity(env, hostedBy);
+            result = result.Where(e => host is { } h && _state.Entities[e].Host is { } eh && eh.Equals(h)).ToList();
+        }
+
+        if (selector.Hosting is { } hosting)
+        {
+            result = result.Where(e => HasAttachedMatching(env, e, hosting)).ToList();
+        }
+
+        if (selector.SlotIn is { } slotIn)
+        {
+            var slots = TableRow(env, slotIn);
+            result = result.Where(e => _state.Entities[e].Slot is { } s && slots.Contains(s)).ToList();
+        }
+
+        foreach (var (counterId, match) in selector.Counter)
+        {
+            result = result.Where(e => Compare(match.Op, EntityCounter(e, counterId), Eval(env, match.Value))).ToList();
+        }
+
+        if (!selector.Not.IsEmpty)
+        {
+            var excluded = selector.Not.Select(r => ResolveEntity(env, r)).Where(e => e is not null).Select(e => e!.Value).ToList();
+            result = result.Where(e => !excluded.Contains(e)).ToList();
+        }
+
+        if (selector.If is { } cond)
+        {
+            result = result.Where(e => Holds(env with { It = e }, cond)).ToList();
+        }
+
+        if (selector.Top is { } topExpr)
+        {
+            var take = Math.Max(Eval(env, topExpr), 0);
+            if (result.Count > take)
+            {
+                result = result.Take(take).ToList();
+            }
+        }
+
+        return [.. result];
+    }
+
+    private List<EntityId> EntitiesInZones(EvalEnv env, ImmutableArray<ZoneRef> zoneRefs)
+    {
+        var result = new List<EntityId>();
+        foreach (var zoneRef in zoneRefs)
+        {
+            foreach (var zone in ResolveZones(env, zoneRef))
+            {
+                foreach (var entity in EntitiesInZone(zone))
+                {
+                    if (!result.Contains(entity))
+                    {
+                        result.Add(entity);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public IEnumerable<EntityId> EntitiesInZone(ZoneId zone)
+    {
+        if (_state.Zones.TryGetValue(zone, out var contents))
+        {
+            foreach (var slot in contents)
+            {
+                if (slot is { } id)
+                {
+                    yield return id;
+                }
+            }
+        }
+    }
+
+    private ImmutableSortedSet<ZoneId> ResolveZoneSet(EvalEnv env, ImmutableArray<ZoneRef> zoneRefs)
+    {
+        var builder = ImmutableSortedSet.CreateBuilder<ZoneId>();
+        foreach (var zoneRef in zoneRefs)
+        {
+            builder.UnionWith(ResolveZones(env, zoneRef));
+        }
+
+        return builder.ToImmutable();
+    }
+
+    public ZoneId? ResolveZone(EvalEnv env, ZoneRef zoneRef)
+    {
+        var zones = ResolveZones(env, zoneRef);
+        return zones.Length > 0 ? zones[0] : null;
+    }
+
+    public ImmutableArray<ZoneId> ResolveZones(EvalEnv env, ZoneRef zoneRef)
+    {
+        if (zoneRef.ZoneOf is { } zoneOf)
+        {
+            return ResolveEntity(env, zoneOf) is { } e && _state.Entities.TryGetValue(e, out var entity)
+                ? [entity.Zone]
+                : ImmutableArray<ZoneId>.Empty;
+        }
+
+        if (zoneRef.Of is { } of)
+        {
+            var baseId = zoneRef.Zone ?? throw new InvalidOperationException("A {zone, of} reference has no base zone.");
+            return ResolvePlayer(env, of) is { } seat ? [new ZoneId($"{baseId}:{seat.Value}")] : ImmutableArray<ZoneId>.Empty;
+        }
+
+        var text = zoneRef.Zone ?? throw new InvalidOperationException("A zone reference is empty.");
+        var colon = text.IndexOf(':', StringComparison.Ordinal);
+        if (colon < 0)
+        {
+            if (text.StartsWith('$'))
+            {
+                return env.Vars.TryGetValue(text[1..], out var value) && value.Kind == ValueKind.Zone && value.Text is { } zoneId
+                    ? [new ZoneId(zoneId)]
+                    : ImmutableArray<ZoneId>.Empty;
+            }
+
+            return [new ZoneId(text)];
+        }
+
+        var baseName = text[..colon];
+        var suffix = text[(colon + 1)..];
+        if (suffix == "*")
+        {
+            return _game.Seats.Select(seat => new ZoneId($"{baseName}:{seat.Value}")).ToImmutableArray();
+        }
+
+        if (suffix.StartsWith('$'))
+        {
+            return ResolvePlayer(env, new PlayerRef(suffix, null, null, null)) is { } seat
+                ? [new ZoneId($"{baseName}:{seat.Value}")]
+                : ImmutableArray<ZoneId>.Empty;
+        }
+
+        return [new ZoneId(text)];
+    }
+
+    // ---- Selector helpers ----------------------------------------------------------------
+
+    private bool MatchesProp(EvalEnv env, EntityId entity, string propName, PropMatch match)
+    {
+        var prop = GetProp(entity, propName);
+
+        if (match.Is is { } isValue)
+        {
+            return prop is { } p && p.Equals(isValue);
+        }
+
+        if (!match.In.IsEmpty)
+        {
+            return prop is { } p && match.In.Contains(p);
+        }
+
+        if (match.SameAs is { } sameAs)
+        {
+            var other = ResolveEntity(env, sameAs) is { } o ? GetProp(o, propName) : null;
+            return prop is { } p && other is { } op && p.Equals(op);
+        }
+
+        if (match.Not is { } notValue)
+        {
+            return prop is not { } p || !p.Equals(notValue);      // a missing prop matches {not: x}
+        }
+
+        return true;
+    }
+
+    private bool HasAttachedMatching(EvalEnv env, EntityId host, Selector hosting)
+    {
+        var matches = ResolveSelector(env, hosting);
+        foreach (var candidate in matches)
+        {
+            if (_state.Entities[candidate].Host is { } h && h.Equals(host))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private ImmutableArray<int> TableRow(EvalEnv env, SlotSet slotIn)
+    {
+        if (!_game.Def.Tables.TryGetValue(slotIn.Table, out var rows))
+        {
+            return ImmutableArray<int>.Empty;
+        }
+
+        var at = Eval(env, slotIn.At);
+        return at >= 0 && at < rows.Length ? rows[at] : ImmutableArray<int>.Empty;
+    }
+
+    private PropValue? GetProp(EntityId? entity, string propName)
+    {
+        if (entity is not { } id || !_state.Entities.TryGetValue(id, out var instance))
+        {
+            return null;
+        }
+
+        return _game.Entities.TryGetValue(instance.Def, out var def) && def.Props.TryGetValue(propName, out var prop)
+            ? prop
+            : null;
+    }
+
+    private string? KindOf(EntityId entity) =>
+        _state.Entities.TryGetValue(entity, out var instance) && _game.Entities.TryGetValue(instance.Def, out var def)
+            ? def.Kind
+            : null;
+
+    private int EntityCounter(EntityId entity, string counterId) =>
+        _state.Entities.TryGetValue(entity, out var instance) && instance.Counters.TryGetValue(counterId, out var value)
+            ? value
+            : CounterFloor(counterId);
+
+    private bool CarriesAbility(EntityId entity, string ability) =>
+        _state.Entities.TryGetValue(entity, out var instance) && _game.AbilityNode.ContainsKey($"{instance.Def}/{ability}");
+
+    /// <summary>True when a named ability of <paramref name="entity"/> is currently on the stack:
+    /// the re-entrancy guard behind <c>has</c> and <c>invoke</c>. docs/engine-design/02-types.md,
+    /// Selectors; docs/engine-design/03-op-reference.md, <c>invoke</c>.</summary>
+    public bool IsAbilityResolving(EntityId entity, string ability)
+    {
+        if (!_state.Entities.TryGetValue(entity, out var instance) ||
+            !_game.AbilityNode.TryGetValue($"{instance.Def}/{ability}", out var root))
+        {
+            return false;
+        }
+
+        var end = root + _game.SubtreeSize[root];
+        foreach (var frame in _state.Stack)
+        {
+            if (frame.This is { } self && self.Equals(entity) && frame.Node >= root && frame.Node < end)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool NullableSeatEquals(PlayerId? a, PlayerId? b) =>
+        a is { } x ? b is { } y && x.Equals(y) : b is null;
+
     private static string StripSigil(string name) => name.StartsWith('$') ? name[1..] : name;
+
+    private static (string BaseId, string? Suffix) SplitZone(string zone)
+    {
+        var colon = zone.IndexOf(':', StringComparison.Ordinal);
+        return colon < 0 ? (zone, null) : (zone[..colon], zone[(colon + 1)..]);
+    }
 }

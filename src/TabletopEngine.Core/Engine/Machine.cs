@@ -130,7 +130,7 @@ internal sealed class Machine
             }
         }
 
-        // Component instantiation (entities): slice 4. No slice-3 fixture declares components.
+        var entities = InstantiateComponents(game, zones);
         var flow = new FlowState(def.Flow.Start, FlowStage.Entering, 0, 0, null, false, false, 0);
 
         var state = new GameState(
@@ -141,7 +141,7 @@ internal sealed class Machine
             Flow: flow,
             Players: players.ToImmutable(),
             Globals: globals.ToImmutable(),
-            Entities: ImmutableSortedDictionary.Create<EntityId, Entity>(Comparer<EntityId>.Default),
+            Entities: entities,
             Zones: zones.ToImmutable(),
             Stack: ImmutableList<Frame>.Empty,
             Triggers: ImmutableList<PendingTrigger>.Empty,
@@ -167,6 +167,147 @@ internal sealed class Machine
         zone is { Layout: ZoneLayout.Slots, Slots: { } count }
             ? ImmutableList.CreateRange(Enumerable.Repeat<EntityId?>(null, count))
             : ImmutableList<EntityId?>.Empty;
+
+    private static readonly ImmutableSortedDictionary<string, int> EmptyCounters =
+        ImmutableSortedDictionary.Create<string, int>(StringComparer.Ordinal);
+
+    /// <summary>Creates the setup components as entities, ids 1..N in component order, inserting each
+    /// into its zone and mutating the zone builder in place. docs/engine-design/06-core-loop.md,
+    /// <c>NewGame</c>.</summary>
+    private static ImmutableSortedDictionary<EntityId, Entity> InstantiateComponents(
+        CompiledGame game,
+        ImmutableSortedDictionary<ZoneId, ImmutableList<EntityId?>>.Builder zones)
+    {
+        var entities = ImmutableSortedDictionary.CreateBuilder<EntityId, Entity>(Comparer<EntityId>.Default);
+        var nextId = 1;
+
+        foreach (var component in game.Def.Setup.Components)
+        {
+            foreach (var defId in ComponentDefinitions(game, component))
+            {
+                for (var copy = 0; copy < component.Count; copy++)
+                {
+                    if (component.PerSeat)
+                    {
+                        foreach (var seat in game.Seats)
+                        {
+                            nextId = CreateEntity(game, entities, zones, nextId, defId, $"{component.Zone}:{seat.Value}");
+                        }
+                    }
+                    else
+                    {
+                        nextId = CreateEntity(game, entities, zones, nextId, defId, component.Zone);
+                    }
+                }
+            }
+        }
+
+        return entities.ToImmutable();
+    }
+
+    private static IEnumerable<string> ComponentDefinitions(CompiledGame game, ComponentDef component)
+    {
+        if (component.Def is { } defId)
+        {
+            return [defId];
+        }
+
+        if (component.Kind is { } kind)
+        {
+            return game.Entities
+                .Where(pair => pair.Value.Kind == kind && MatchesWhere(pair.Value, component.Where))
+                .Select(pair => pair.Key);
+        }
+
+        return [];
+    }
+
+    private static bool MatchesWhere(EntityDef entity, ImmutableSortedDictionary<string, PropValue>? where)
+    {
+        if (where is null)
+        {
+            return true;
+        }
+
+        foreach (var (prop, value) in where)
+        {
+            if (!entity.Props.TryGetValue(prop, out var actual) || !actual.Equals(value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int CreateEntity(
+        CompiledGame game,
+        ImmutableSortedDictionary<EntityId, Entity>.Builder entities,
+        ImmutableSortedDictionary<ZoneId, ImmutableList<EntityId?>>.Builder zones,
+        int id,
+        string defId,
+        string zoneText)
+    {
+        var zone = new ZoneId(zoneText);
+        var owner = OwnerOf(game, zone);
+        var zoneDef = ZoneDefForConcrete(game, zone);
+        var entityId = new EntityId(id);
+        var list = zones.TryGetValue(zone, out var existing) ? existing : ImmutableList<EntityId?>.Empty;
+
+        int? slot = null;
+        if (zoneDef is { Layout: ZoneLayout.Slots })
+        {
+            var empty = LowestEmptySlot(list);
+            if (empty is { } index)
+            {
+                slot = index;
+                list = list.SetItem(index, entityId);
+            }
+            else
+            {
+                slot = list.Count;
+                list = list.Add(entityId);
+            }
+        }
+        else
+        {
+            list = list.Add(entityId);
+        }
+
+        zones[zone] = list;
+        entities[entityId] = new Entity(entityId, defId, owner, zone, slot, null, EmptyCounters);
+        return id + 1;
+    }
+
+    private static PlayerId? OwnerOf(CompiledGame game, ZoneId zone)
+    {
+        var (baseId, suffix) = SplitZone(zone.Value);
+        return suffix is { } seat && game.ZonesById.TryGetValue(baseId, out var def) && def.Per == ZoneOwnership.Player
+            ? new PlayerId(seat)
+            : null;
+    }
+
+    private static ZoneDef? ZoneDefForConcrete(CompiledGame game, ZoneId zone) =>
+        game.ZonesById.TryGetValue(SplitZone(zone.Value).BaseId, out var def) ? def : null;
+
+    private static int? LowestEmptySlot(ImmutableList<EntityId?> list)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is null)
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    private static (string BaseId, string? Suffix) SplitZone(string zone)
+    {
+        var colon = zone.IndexOf(':', StringComparison.Ordinal);
+        return colon < 0 ? (zone, null) : (zone[..colon], zone[(colon + 1)..]);
+    }
 
     private static ImmutableSortedDictionary<string, Value> ArgsToVars(ImmutableSortedDictionary<string, string> args)
     {
@@ -439,6 +580,17 @@ internal sealed class Machine
             Lose lose => HandleLose(lose, frame),
             Set set => HandleSet(set, frame),
             Transfer transfer => HandleTransfer(transfer, frame),
+            Move move => HandleMove(move, frame),
+            Attach attach => HandleAttach(attach, frame),
+            Shuffle shuffle => HandleShuffle(shuffle, frame),
+            Refill refill => HandleRefill(refill, frame),
+            Reveal reveal => HandleReveal(reveal, frame),
+            Roll roll => HandleRoll(roll, frame),
+            Emit emit => HandleEmit(emit, frame),
+            ForEach forEach => HandleForEach(forEach, node, frame),
+            Repeat repeat => HandleRepeat(repeat, node, frame),
+            Call call => HandleCall(call, node, frame),
+            Invoke invoke => HandleInvoke(invoke, node, frame),
             _ => throw new NotSupportedException(
                 $"Op '{node.Effect.GetType().Name}' (node {node.Id}, {node.Path}) is implemented in a later slice."),
         };
@@ -513,9 +665,14 @@ internal sealed class Machine
             return new Value(ValueKind.Text, 0, text, ImmutableArray<EntityId>.Empty, null);
         }
 
-        if (let.Entities is not null || let.Zone is not null)
+        if (let.Entities is { } entities)
         {
-            throw new NotSupportedException("let binding an entity list or a zone arrives with selectors and zones (slice 4).");
+            return new Value(ValueKind.Entities, 0, null, evaluator.ResolveTarget(env, entities), null);   // a snapshot list
+        }
+
+        if (let.Zone is { } zone)
+        {
+            return evaluator.ResolveZone(env, zone) is { } resolved ? ZoneValue(resolved) : null;
         }
 
         throw new InvalidOperationException("A let has no value field.");
@@ -700,6 +857,460 @@ internal sealed class Machine
 
         return new Done(frame);
     }
+
+    private Step HandleMove(Move move, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var evaluator = new Evaluator(_game, _state);
+        var entities = evaluator.ResolveTarget(env, move.What);
+        var toZone = evaluator.ResolveZone(env, move.To);
+
+        if (entities.IsEmpty || toZone is null)
+        {
+            EmitFizzle("move", toZone is null ? "unknownZone" : "nothingToMove");
+            return BindEntities(frame, move.Bind, ImmutableArray<EntityId>.Empty);
+        }
+
+        var moved = ImmutableArray.CreateBuilder<EntityId>();
+        foreach (var id in entities)
+        {
+            if (MoveOneEntity(id, toZone.Value, move.Position) is { } fromZone)
+            {
+                EmitEntityMoved(id, fromZone, toZone.Value);
+                moved.Add(id);
+            }
+        }
+
+        return BindEntities(frame, move.Bind, moved.ToImmutable());
+    }
+
+    private Step HandleAttach(Attach attach, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var evaluator = new Evaluator(_game, _state);
+        var entities = evaluator.ResolveTarget(env, attach.What);
+        var host = evaluator.ResolveEntity(env, attach.To);
+        var zone = evaluator.ResolveZone(env, attach.Zone);
+
+        if (entities.IsEmpty || host is null || zone is null)
+        {
+            EmitFizzle("attach", host is null ? "missingHost" : "nothingToAttach");
+            return BindEntities(frame, attach.Bind, ImmutableArray<EntityId>.Empty);
+        }
+
+        var attached = ImmutableArray.CreateBuilder<EntityId>();
+        foreach (var id in entities)
+        {
+            var entity = _state.Entities[id];
+            ZoneId fromZone;
+            if (entity.Zone.Equals(zone.Value))
+            {
+                fromZone = entity.Zone;
+                _state = _state with { Entities = _state.Entities.SetItem(id, entity with { Host = host.Value }) };
+            }
+            else
+            {
+                if (MoveOneEntity(id, zone.Value, Position.Default) is not { } moved)
+                {
+                    continue;                                   // no empty slot: skip this entity
+                }
+
+                fromZone = moved;
+                var placed = _state.Entities[id];
+                _state = _state with { Entities = _state.Entities.SetItem(id, placed with { Host = host.Value }) };
+            }
+
+            EmitEntityAttached(id, host.Value, fromZone, zone.Value);
+            attached.Add(id);
+        }
+
+        return BindEntities(frame, attach.Bind, attached.ToImmutable());
+    }
+
+    private Step HandleShuffle(Shuffle shuffle, Frame frame)
+    {
+        var zone = new Evaluator(_game, _state).ResolveZone(EvalEnv.ForFrame(frame), shuffle.Zone);
+        if (zone is null || !_state.Zones.TryGetValue(zone.Value, out var contents))
+        {
+            EmitFizzle("shuffle", "unknownZone");
+            return new Done(frame);
+        }
+
+        if (contents.Count(x => x is not null) < 2)
+        {
+            return new Done(frame);                             // fewer than two: left alone, RNG not advanced, no event
+        }
+
+        var (shuffled, rng) = FisherYates(contents, _state.Rng);
+        _state = _state with { Zones = _state.Zones.SetItem(zone.Value, shuffled), Rng = rng };
+        EmitZoneShuffled(zone.Value);
+        return new Done(frame);
+    }
+
+    private Step HandleRefill(Refill refill, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var evaluator = new Evaluator(_game, _state);
+        var zone = evaluator.ResolveZone(env, refill.Zone);
+        var from = evaluator.ResolveZone(env, refill.From);
+        if (zone is null || from is null)
+        {
+            return new Done(frame);
+        }
+
+        var destDef = ZoneDefForConcrete(_game, zone.Value);
+        while (LowestEmptySlot(ZoneList(zone.Value)) is { } slot && FirstEntityIn(from.Value) is { } source)
+        {
+            var entity = _state.Entities[source];
+            var fromZone = entity.Zone;
+            RemoveFromZone(source, entity);
+            var counters = destDef is { } d && d.Reset.Contains(ZoneReset.Counters) ? EmptyCounters : entity.Counters;
+            _state = _state with
+            {
+                Zones = _state.Zones.SetItem(zone.Value, ZoneList(zone.Value).SetItem(slot, source)),
+                Entities = _state.Entities.SetItem(source, entity with { Zone = zone.Value, Slot = slot, Host = null, Counters = counters }),
+            };
+            EmitEntityMoved(source, fromZone, zone.Value);
+        }
+
+        return new Done(frame);
+    }
+
+    private Step HandleReveal(Reveal reveal, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var evaluator = new Evaluator(_game, _state);
+        var entities = evaluator.ResolveTarget(env, reveal.What);
+        if (entities.IsEmpty)
+        {
+            return new Done(frame);                             // nothing to reveal, no event
+        }
+
+        var to = reveal.To is { } toRef ? evaluator.ResolvePlayer(env, toRef) : null;
+        EmitRevealed(entities, to);
+        return new Done(frame);
+    }
+
+    private Step HandleRoll(Roll roll, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var sides = new Evaluator(_game, _state).Eval(env, roll.Sides);
+        if (sides < 1)
+        {
+            EmitFizzle("roll", "noSides");
+            return new Done(frame);
+        }
+
+        var (rng, value) = Pcg32.NextBelow(_state.Rng, (uint)sides);
+        var result = (int)value + 1;                            // a uniform integer in 1..sides
+        _state = _state with { Rng = rng };
+        EmitRolled(sides, result);
+        return new Done(frame with { Vars = frame.Vars.SetItem(roll.Bind, NumberValue(result)) });
+    }
+
+    private Step HandleEmit(Emit emit, Frame frame)
+    {
+        var env = EvalEnv.ForFrame(frame);
+        var evaluator = new Evaluator(_game, _state);
+        var fieldTypes = _game.Def.Events.TryGetValue(emit.Event, out var eventDef) ? eventDef.Fields : null;
+
+        var fields = ImmutableSortedDictionary.CreateBuilder<string, Value>(StringComparer.Ordinal);
+        foreach (var (name, arg) in emit.With)
+        {
+            var type = fieldTypes is { } types && types.TryGetValue(name, out var declared) ? declared : FieldType.Text;
+            if (ArgToValue(evaluator, env, arg, type) is { } value)
+            {
+                fields[name] = value;                           // a field that resolves to nothing is left absent
+            }
+        }
+
+        Emit(emit.Event, fields.ToImmutable());
+        return new Done(frame);
+    }
+
+    private Step HandleForEach(ForEach forEach, Node node, Frame frame)
+    {
+        if (forEach.Order == IterOrder.Chooser)
+        {
+            throw new NotSupportedException("forEach in chooser order arrives with slice 5.");
+        }
+
+        var env = EvalEnv.ForFrame(frame);
+        if (frame.Pc == 0)
+        {
+            var keys = EvaluateIterable(env, forEach.Over);
+            if (keys.IsEmpty)
+            {
+                return new Done(frame);
+            }
+
+            var child = Child(frame, node.Children[0]) with { Vars = frame.Vars.SetItem(forEach.Bind, ElementValue(forEach.Over, keys[0])) };
+            return new Push(frame with { Pc = 1, Picks = ImmutableList.CreateRange(keys) }, child);
+        }
+
+        var next = frame.Pc;
+        if (next < frame.Picks.Count)
+        {
+            var child = Child(frame, node.Children[0]) with { Vars = frame.Vars.SetItem(forEach.Bind, ElementValue(forEach.Over, frame.Picks[next])) };
+            return new Push(frame with { Pc = next + 1 }, child);
+        }
+
+        return new Done(frame);
+    }
+
+    private Step HandleRepeat(Repeat repeat, Node node, Frame frame)
+    {
+        if (repeat.Max is not null)
+        {
+            throw new NotSupportedException("repeat with max arrives with slice 5.");
+        }
+
+        if (repeat.Times is null)
+        {
+            throw new InvalidOperationException("A repeat needs 'times' or 'max'.");
+        }
+
+        if (frame.Pc == 0)
+        {
+            var count = new Evaluator(_game, _state).Eval(EvalEnv.ForFrame(frame), repeat.Times);
+            if (count <= 0)
+            {
+                return new Done(frame);
+            }
+
+            return new Push(
+                frame with { Pc = 1, Picks = ImmutableList.Create(count.ToString(CultureInfo.InvariantCulture)) },
+                Child(frame, node.Children[0]));
+        }
+
+        var total = int.Parse(frame.Picks[0], CultureInfo.InvariantCulture);
+        return frame.Pc < total
+            ? new Push(frame with { Pc = frame.Pc + 1 }, Child(frame, node.Children[0]))
+            : new Done(frame);
+    }
+
+    private Step HandleCall(Call call, Node node, Frame frame)
+    {
+        if (frame.Pc == 0)
+        {
+            var env = EvalEnv.ForFrame(frame);
+            var evaluator = new Evaluator(_game, _state);
+            var proc = _game.Def.Procedures[call.Procedure];
+
+            var calleeVars = ImmutableSortedDictionary.CreateBuilder<string, Value>(StringComparer.Ordinal);
+            foreach (var (name, arg) in call.Args)
+            {
+                if (ArgToValue(evaluator, env, arg, ParamKind(proc, name)) is { } value)
+                {
+                    calleeVars[name] = value;
+                }
+            }
+
+            var you = call.As is { } asRef ? evaluator.ResolvePlayer(env, asRef) ?? frame.You : frame.You;
+            var child = new Frame(_game.ProcedureNode[call.Procedure], 0, null, you, frame.This, calleeVars.ToImmutable(), ImmutableList<string>.Empty, false);
+            return new Push(frame with { Pc = 1 }, child);
+        }
+
+        return new Done(frame);
+    }
+
+    private Step HandleInvoke(Invoke invoke, Node node, Frame frame)
+    {
+        if (frame.Pc == 0)
+        {
+            var env = EvalEnv.ForFrame(frame);
+            var evaluator = new Evaluator(_game, _state);
+            var target = evaluator.ResolveEntity(env, invoke.Target);
+            var abilityKey = target is { } t && _state.Entities.TryGetValue(t, out var instance) ? $"{instance.Def}/{invoke.Ability}" : null;
+
+            if (target is not { } targetId ||
+                abilityKey is null ||
+                !_game.AbilityNode.TryGetValue(abilityKey, out var abilityNode) ||
+                evaluator.IsAbilityResolving(targetId, invoke.Ability))
+            {
+                EmitFizzle("invoke", "cannotInvoke");               // an unmet requirement is a fizzle
+                return new Done(frame);
+            }
+
+            var you = invoke.As is { } asRef ? evaluator.ResolvePlayer(env, asRef) ?? frame.You : frame.You;
+            EmitAbilityInvoked(targetId, invoke.Ability, you);
+            var child = new Frame(abilityNode, 0, null, you, targetId, EvalEnv.EmptyVars, ImmutableList<string>.Empty, false);
+            return new Push(frame with { Pc = 1, Picks = ImmutableList.Create(EntityIdFormat.Format(targetId)) }, child);
+        }
+
+        return new Done(frame);
+    }
+
+    private static FieldType ParamKind(ProcedureDef proc, string name)
+    {
+        foreach (var param in proc.Params)
+        {
+            if (param.Name == name)
+            {
+                return param.Kind;
+            }
+        }
+
+        return FieldType.Text;
+    }
+
+    private static Value? ArgToValue(Evaluator evaluator, EvalEnv env, Arg arg, FieldType type)
+    {
+        switch (type)
+        {
+            case FieldType.Number:
+                return arg.Number is { } number ? NumberValue(evaluator.Eval(env, number)) : null;
+            case FieldType.Player:
+                var playerRef = arg.Player ?? (arg.Text is { } pt ? new PlayerRef(pt, null, null, null) : null);
+                return playerRef is { } pr && evaluator.ResolvePlayer(env, pr) is { } seat ? PlayerValue(seat) : null;
+            case FieldType.Entity:
+                var target = arg.Entities ?? (arg.Text is { } et ? new Target(et, null) : null);
+                var ids = target is { } tgt ? evaluator.ResolveTarget(env, tgt) : ImmutableArray<EntityId>.Empty;
+                return ids.IsEmpty ? null : new Value(ValueKind.Entities, 0, null, ids, null);
+            case FieldType.Zone:
+                var zoneRef = arg.Zone ?? (arg.Text is { } zt ? new ZoneRef(zt, null, null) : null);
+                return zoneRef is { } zr && evaluator.ResolveZone(env, zr) is { } zone ? ZoneValue(zone) : null;
+            case FieldType.Counter:
+                var counterId = arg.Counter?.Id ?? arg.Text;
+                return counterId is { } cid ? CounterValue(cid) : null;
+            default:
+                return arg.Text is { } text ? TextValue(text) : null;
+        }
+    }
+
+    private ImmutableArray<string> EvaluateIterable(EvalEnv env, Iterable over)
+    {
+        if (over.Players)
+        {
+            return _game.Seats.Select(seat => seat.Value).ToImmutableArray();
+        }
+
+        if (over.Counters is { } group)
+        {
+            return _game.Def.CounterGroups.TryGetValue(group, out var ids) ? ids : ImmutableArray<string>.Empty;
+        }
+
+        if (over.Entities is { } target)
+        {
+            return new Evaluator(_game, _state).ResolveTarget(env, target).Select(EntityIdFormat.Format).ToImmutableArray();
+        }
+
+        return ImmutableArray<string>.Empty;
+    }
+
+    private static Value ElementValue(Iterable over, string key)
+    {
+        if (over.Players)
+        {
+            return PlayerValue(new PlayerId(key));
+        }
+
+        if (over.Counters is not null)
+        {
+            return CounterValue(key);
+        }
+
+        return new Value(ValueKind.Entities, 0, null, [EntityIdFormat.Parse(key)], null);
+    }
+
+    // ---- Zone mechanics ------------------------------------------------------------------
+
+    private ImmutableList<EntityId?> ZoneList(ZoneId zone) =>
+        _state.Zones.TryGetValue(zone, out var list) ? list : ImmutableList<EntityId?>.Empty;
+
+    private EntityId? FirstEntityIn(ZoneId zone)
+    {
+        foreach (var slot in ZoneList(zone))
+        {
+            if (slot is { } id)
+            {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Moves one entity to <paramref name="toZone"/>, clearing its host and applying the
+    /// destination's reset. Returns its previous zone, or null when the move is skipped (already
+    /// there, or a Slots zone with no empty slot). docs/engine-design/03-op-reference.md, <c>move</c>.</summary>
+    private ZoneId? MoveOneEntity(EntityId id, ZoneId toZone, Position position)
+    {
+        var entity = _state.Entities[id];
+        if (entity.Zone.Equals(toZone))
+        {
+            return null;
+        }
+
+        var destDef = ZoneDefForConcrete(_game, toZone);
+        if (destDef is { Layout: ZoneLayout.Slots } && LowestEmptySlot(ZoneList(toZone)) is null)
+        {
+            return null;
+        }
+
+        var fromZone = entity.Zone;
+        RemoveFromZone(id, entity);
+        var slot = InsertIntoZone(toZone, id, position, destDef);
+        var counters = destDef is { } d && d.Reset.Contains(ZoneReset.Counters) ? EmptyCounters : entity.Counters;
+        _state = _state with
+        {
+            Entities = _state.Entities.SetItem(id, entity with { Zone = toZone, Slot = slot, Host = null, Counters = counters }),
+        };
+        return fromZone;
+    }
+
+    private void RemoveFromZone(EntityId id, Entity entity)
+    {
+        if (!_state.Zones.TryGetValue(entity.Zone, out var list))
+        {
+            return;
+        }
+
+        var def = ZoneDefForConcrete(_game, entity.Zone);
+        list = def is { Layout: ZoneLayout.Slots } && entity.Slot is { } s ? list.SetItem(s, null) : list.Remove(id);
+        _state = _state with { Zones = _state.Zones.SetItem(entity.Zone, list) };
+    }
+
+    private int? InsertIntoZone(ZoneId toZone, EntityId id, Position position, ZoneDef? destDef)
+    {
+        var list = ZoneList(toZone);
+        int? slot = null;
+        switch (destDef?.Layout)
+        {
+            case ZoneLayout.Stack:                                  // index 0 is the top
+                list = position == Position.Bottom ? list.Add(id) : list.Insert(0, id);
+                break;
+            case ZoneLayout.Slots:
+                var index = LowestEmptySlot(list) ?? list.Count;
+                slot = index;
+                list = index < list.Count ? list.SetItem(index, id) : list.Add(id);
+                break;
+            default:                                                // List (insertion order), and the fallback
+                list = position == Position.Top ? list.Insert(0, id) : list.Add(id);
+                break;
+        }
+
+        _state = _state with { Zones = _state.Zones.SetItem(toZone, list) };
+        return slot;
+    }
+
+    private static (ImmutableList<EntityId?> List, RngState Rng) FisherYates(ImmutableList<EntityId?> list, RngState rng)
+    {
+        var array = list.ToArray();
+        for (var i = array.Length - 1; i >= 1; i--)
+        {
+            var (next, j) = Pcg32.NextBelow(rng, (uint)(i + 1));
+            rng = next;
+            (array[i], array[(int)j]) = (array[(int)j], array[i]);
+        }
+
+        return (ImmutableList.CreateRange(array), rng);
+    }
+
+    private static Step BindEntities(Frame frame, string? bind, ImmutableArray<EntityId> entities) =>
+        bind is { } name
+            ? new Done(frame with { Vars = frame.Vars.SetItem(name, new Value(ValueKind.Entities, 0, null, entities, null)) })
+            : new Done(frame);
 
     private PlayerId ResolveWho(PlayerRef? who, Frame frame)
     {
@@ -1038,4 +1649,43 @@ internal sealed class Machine
     private static Value CounterValue(string counter) => new(ValueKind.Counter, 0, counter, ImmutableArray<EntityId>.Empty, null);
 
     private static Value NumberValue(int number) => new(ValueKind.Number, number, null, ImmutableArray<EntityId>.Empty, null);
+
+    private static Value ZoneValue(ZoneId zone) => new(ValueKind.Zone, 0, zone.Value, ImmutableArray<EntityId>.Empty, null);
+
+    private static Value EntitiesValue(EntityId entity) => new(ValueKind.Entities, 0, null, [entity], null);
+
+    private void EmitEntityMoved(EntityId entity, ZoneId from, ZoneId to) =>
+        Emit("entityMoved", Fields(("entity", EntitiesValue(entity)), ("from", ZoneValue(from)), ("to", ZoneValue(to))));
+
+    private void EmitEntityAttached(EntityId entity, EntityId host, ZoneId from, ZoneId to) =>
+        Emit("entityAttached", Fields(("entity", EntitiesValue(entity)), ("host", EntitiesValue(host)), ("from", ZoneValue(from)), ("to", ZoneValue(to))));
+
+    private void EmitZoneShuffled(ZoneId zone) => Emit("zoneShuffled", Fields(("zone", ZoneValue(zone))));
+
+    private void EmitRolled(int sides, int value) => Emit("rolled", Fields(("sides", NumberValue(sides)), ("value", NumberValue(value))));
+
+    private void EmitRevealed(ImmutableArray<EntityId> entities, PlayerId? to)
+    {
+        var fields = ImmutableSortedDictionary.CreateBuilder<string, Value>(StringComparer.Ordinal);
+        fields["entities"] = new Value(ValueKind.Entities, 0, null, entities, null);
+        if (to is { } seat)
+        {
+            fields["player"] = PlayerValue(seat);
+        }
+
+        Emit("revealed", fields.ToImmutable());
+    }
+
+    private void EmitAbilityInvoked(EntityId entity, string ability, PlayerId? player)
+    {
+        var fields = ImmutableSortedDictionary.CreateBuilder<string, Value>(StringComparer.Ordinal);
+        fields["entity"] = EntitiesValue(entity);
+        fields["ability"] = TextValue(ability);
+        if (player is { } p)
+        {
+            fields["player"] = PlayerValue(p);
+        }
+
+        Emit("abilityInvoked", fields.ToImmutable());
+    }
 }

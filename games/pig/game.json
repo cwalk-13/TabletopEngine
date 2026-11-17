@@ -1,0 +1,80 @@
+{
+  "game": { "id": "pig", "name": "Pig", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": [] },
+
+  "counters": [
+    { "id": "score", "scope": "player", "start": 0 },
+    { "id": "pot", "scope": "player", "start": 0 },
+    { "id": "busted", "scope": "player", "start": 0, "max": 1 }
+  ],
+
+  "actions": [
+    {
+      "id": "take",
+      "slot": "main",
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "set", "of": "$you", "counter": "pot", "value": 0 },
+          { "op": "set", "of": "$you", "counter": "busted", "value": 0 },
+
+          { "op": "chooseNumber", "min": 1, "max": 6, "bind": "rolls" },
+
+          {
+            "op": "repeat",
+            "times": { "var": "rolls" },
+            "effect": {
+              "op": "seq",
+              "steps": [
+                { "op": "roll", "sides": 6, "bind": "r" },
+                {
+                  "op": "if",
+                  "cond": { "eq": [{ "counter": "busted", "of": "$you" }, 0] },
+                  "then": {
+                    "op": "if",
+                    "cond": { "eq": [{ "var": "r" }, 1] },
+                    "then": {
+                      "op": "seq",
+                      "steps": [
+                        { "op": "set", "of": "$you", "counter": "pot", "value": 0 },
+                        { "op": "set", "of": "$you", "counter": "busted", "value": 1 }
+                      ]
+                    },
+                    "else": { "op": "gain", "counter": "pot", "amount": { "var": "r" }, "to": "$you" }
+                  }
+                }
+              ]
+            }
+          },
+
+          { "op": "gain", "counter": "score", "amount": { "counter": "pot", "of": "$you" }, "to": "$you" }
+        ]
+      }
+    }
+  ],
+
+  "flow": {
+    "start": "play",
+    "endWhen": [
+      { "any": [
+        { "gte": [{ "counter": "score", "of": "a" }, 30] },
+        { "gte": [{ "counter": "score", "of": "b" }, 30] }
+      ] }
+    ],
+    "phases": [ { "id": "play", "turns": { "first": "a" } } ]
+  },
+
+  "scoring": { "lines": [ { "id": "score", "value": { "counter": "score", "of": "$you" } } ] },
+
+  "checks": {
+    "invariants": [
+      { "id": "potNonNegative", "holds": { "all": [
+        { "gte": [{ "counter": "pot", "of": "a" }, 0] },
+        { "gte": [{ "counter": "pot", "of": "b" }, 0] }
+      ] } },
+      { "id": "scoreNonNegative", "holds": { "all": [
+        { "gte": [{ "counter": "score", "of": "a" }, 0] },
+        { "gte": [{ "counter": "score", "of": "b" }, 0] }
+      ] } }
+    ]
+  }
+}
