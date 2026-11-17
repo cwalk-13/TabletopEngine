@@ -76,3 +76,84 @@ Run from repo root. `TabletopEngine.slnx` (new .NET 10 solution format, not clas
 ### Do not start slice 3
 
 Per instructions, slice 3 (`CompiledGame`, node numbering, the machine, `Advance`/`EndGame`/`NewGame`/`CheckLegal`/`LegalActions`, the log, `Replay`) was not started.
+
+## Slice 3 (Agent B) — 2026-11-16, branch `engine/slices-3-5`
+
+**Status:** build + tests green (Debug and Release). 125 tests pass (Core 16, Definitions 108,
+EverdellDuo 1 placeholder) — the 7 new Core tests are the slice-3 proof. Branched off
+`engine/slices-0-2`.
+
+### Build / test commands
+
+```
+dotnet build        # warnings-as-errors; a clean build == no warnings
+dotnet test
+```
+
+Run from repo root (`TabletopEngine.slnx`).
+
+### Public surface added
+
+`TabletopEngine.Core` (the engine now runs):
+- `GameEngine` (sealed class): `static Validate(GameDefinition) -> ValidationReport`;
+  `static Load(GameDefinition, EngineOptions?) -> LoadResult`; `Definition`, `DefinitionHash`,
+  `Limits` props; `NewGame(GameSetup) -> GameState` (throws `EngineFaultException` on a setup
+  fault); `LegalActions(GameState) -> ImmutableArray<GameAction>`;
+  `CheckLegal(GameState, GameAction) -> Legality`; `Apply(GameState, GameAction) -> ApplyResult`;
+  `Replay(GameRecord) -> ReplayResult`. `View`/`ViewEvents`/`Inspect`/`Describe` are **not** added
+  yet (slice 8).
+- `EngineOptions(LimitsDef? Limits = null)`, `LoadResult(GameEngine? Engine, ValidationReport Report)`,
+  `EngineFaultException : Exception` (carries a `Fault`).
+- `GameJson.WriteRecord(GameRecord) -> string`, `GameJson.ReadRecord(string) -> GameRecord` (the two
+  record methods the slices-0–2 log listed as missing).
+- Internal (behind `[InternalsVisibleTo("TabletopEngine.Core.Tests")]`): `CompiledGame`, `Node`,
+  `GameLoader.Compile`; `Machine` + the four `Step` records `Done`/`Push`/`Ask`/`Fail`; `Evaluator`,
+  `EvalEnv`, `Holder`/`GameHolder`/`PlayerHolder`/`EntityHolder`; `Legal` (static — named `Legal`
+  because `Legality` is the public result record). `EntityIdFormat.TryParse` added.
+- Engine code lives under `src/TabletopEngine.Core/Engine/`.
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **`Done` carries the self-frame** (06-core-loop.md, "The machine"). The four Step types are exactly
+  `Done`/`Push`/`Ask`/`Fail`, but the written `Done` has no payload and relies on the top frame
+  already being final. `Push`/`Ask` already carry `Self`; I gave `Done(Frame Self)` too, so a handler
+  that binds a name returns its final frame and `Run` sets it as top before `PopAndHandBack`. Same
+  semantics, no in-place frame mutation.
+- **The choice pick loop runs inside one `StepTop`** (03-op-reference.md, "Choice ops"). A run of
+  forced auto-picks ("append; emit choiceForced; run the loop again") resolves within a single step
+  and costs one `Steps` tick; only an actual `Ask` yields.
+- **Unwind past a root that is itself a `may`/`repeat`/`invoke`** (06-core-loop.md, "Unwind"). The
+  pseudocode tests the new top's op without re-checking `Root`, which would drop a root-that-is-a-`may`
+  without recording `MainActionDone`. When Unwind pops such a boundary I still set `MainActionDone` if
+  it was a `MainAction` root, honoring "MainActionDone is set when a main action's root pops, whether
+  it finished or failed." (No slice-3 fixture fails, so this is exercised in slice 5.)
+- **RNG stream = 54** (06-core-loop.md, "RNG"). `NewGame` calls `Pcg32.Seed(setup.Seed, 54)`; the
+  slice-1 `Seed(initState, initSequence)` already takes the sequence second, matching
+  `Stream = (54 << 1) | 1`.
+- **`Replay` contents** (02-types.md `ReplayResult`; 07-build-order.md slice 3). `Hashes[i]` is the
+  state hash after applying action `i`; `DivergedAt` is the first action index that failed to apply or
+  whose checkpoint (keyed by the resulting `Seq`) mismatched, else null.
+- **Absent counter reads** (06-core-loop.md `NewGame`). `NewGame` initializes every game- and
+  player-scope counter to `start`, so they are always present; a read of an absent counter returns the
+  counter's `min`.
+
+### Known gaps / for later slices
+
+- **Trigger matching in `Emit` is a no-op (slice 7)** and **`SeenBy` returns every seat (slice 8)**.
+  Both are correct for slice-3 fixtures (no entities, no triggers), and events are not part of
+  canonical state, so neither affects replay bytes.
+- **`Node.FoldsIntoChoice` is `false` for every node**; folding and `may` / `repeat`-with-`max` land
+  in slice 5. The other choice ops' `Options` and the full pick loop are slice 5 too.
+- **Entity/selector-shaped expressions and conditions throw `NotSupportedException` naming their
+  slice**: `count` over a selector, `sum`, `groups`, `prop`, `value`, `exists` over a selector,
+  `holds`, `canPay`, and `hostOf`/selector/`zoneOwnerOf` references. Counter, arithmetic, boolean,
+  compare and `samePlayer` are implemented. No Nim path reaches the deferred forms.
+- **Entity-granted actions, per-param candidate binding, and the interchangeable-binding collapse are
+  not implemented (slice 4)**; slice-3 actions are parameterless (`Bindings` throws on a parameterized
+  action, `AvailableActions` returns only `def.Actions`). **Component instantiation in `NewGame`** is
+  likewise slice 4 — only counters, zones (empty) and flow are initialized.
+- Ops implemented: `seq`, `if`, `let`, `chooseNumber`, `gain`, `lose`, `set`, `transfer`. Every other
+  op throws `NotSupportedException` with its target slice. `let` binds number/player/counter/text;
+  entity-list and zone bindings are slice 4.
+- `MaxActionsPerGame` is not enforced in `Apply`/`Run` (the pseudocode counts only steps, stack depth
+  and triggers per action); it belongs to the simulator (slice 9) if anywhere.
