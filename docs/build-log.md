@@ -317,3 +317,88 @@ unchanged. The work is internal:
   returns only `def.Actions`; `Bindings` throws on a parameterized action).
 - `chooseCounter`'s `distinct` and `heldBy` multiplicity are implemented but only the unlimited path is
   fuzzed; the scenario and reload tests cover the common cases.
+
+## Slice 6 (Agent C) — 2026-11-17, branch `engine/slices-6-9`
+
+**Status:** build + tests green (Debug and Release). 181 tests pass (Core 72, Definitions 108,
+EverdellDuo 1) — the 17 new Core tests are the slice-6 proof. Branched off `engine/slices-3-5`.
+Nothing in the public surface changed: `pay`/`canPay` and the cost model were already in the
+vocabulary (slice 2), so the work is a new internal solver, the `pay` handler and the `canPay`
+evaluation.
+
+### Build / test commands
+
+```
+dotnet build        # warnings-as-errors
+dotnet test
+```
+
+Run from repo root (`TabletopEngine.slnx`).
+
+### Public surface added
+
+None. `GameEngine`/`GameJson` are unchanged. Internal only:
+- `CostSolver` (new, `Engine/Costs.cs`): the pure, read-only payment solver, shared by the handler,
+  `Legal.Options` and `canPay`. Gathers modifiers in consideration order, tests the five feasibility
+  rules, enumerates reachable → minimal counter vectors, assigns give-ups, and yields each planning
+  stage's option list. Plus the records `PayContext`, `ModifierInstance`, `GiveUpSlot`.
+- `Machine.HandlePay` + helpers: the three planning stages, the atomic commit (`CommitPay`,
+  `SpendCounter`, `CommitGiveUp`, `AttachOneEntity`) and the onUse stage (`RunPayOnUse`).
+- `Evaluator`: `canPay` now evaluates (runs the solver in yes/no mode); the `$card` stub is gone —
+  it resolves as the ordinary variable `card`.
+- `CompiledGame.ModifierOnUseNode` (`"<defId>/<modifierId>" -> onUse node id`), populated by the
+  loader.
+- `Legal.Options` gained a `Pay` case (`PayOptions`): the offered keys for the current `pay` stage.
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **`$card` travels in `Frame.Vars` as `card`, not a new `EvalEnv`/`Frame` field.** Adding a field to
+  `Frame` would change canonical bytes and break slice-1 round-trip; instead the modifier/onUse scope
+  carries `card` in its Vars and `ResolveEntity` falls through `$card` to the generic `$var` path.
+  (02-types.md, `$card`; serialization is unchanged — a paused payment round-trips byte for byte, with
+  a test.)
+- **A modifier's `onUse` is a fresh scope that hands nothing back.** `Pay` was added to the
+  `Call`/`Invoke` set in `PopAndHandBack`, so an onUse frame's bindings do not leak into the pay frame
+  or the enclosing sequence (`$this` = carrier, `$you` = payer, `$card` = paid-for). A locked test
+  proves no leak. (03-op-reference.md, "Commit"; 06-core-loop.md, fresh-scope ops. Unwind already
+  treats `Pay` as pass-through, matching the unwind table.)
+- **`Pc` 0/1/2 are the authoritative planning stages; picks carry stage prefixes.** Picks are stored
+  flat with `m:`/`v:`/`g:` prefixes (a stage-0 `done` marker ends the modifier stage); the stage is
+  `Pc`, so `InterruptAllowed`'s `Pc < 3` test stays exact — free actions are not offered while
+  planning, and triggers cannot run (stack non-empty). (06-core-loop.md, frame protocol; 03, "Planning".)
+- **Forced picks fall through within one step.** The handler auto-takes a forced modifier / the lone
+  affordable vector / a forced give-up and advances stages in one `StepTop`, so a fully-forced payment
+  commits with no `Ask` (mirroring the choice pick loop). A forced pick emits `choiceForced`. (03,
+  "Choice ops" / "Planning".)
+- **Substitute swap semantics (literal reading).** A swap removes one unit of any counter present and
+  adds one unit of *another* counter in that substitute's `group`; `A` removals then `S` swaps, keeping
+  Pareto-minimal vectors. (03, "Reachable vectors".)
+- **`giveUp.count` n expands to n one-entity slots**, so `AssignGiveUps`/the give-up stage are one
+  distinct entity per slot and "the entity being paid for is never eligible." (03, "What a plan is",
+  rule 5.)
+- **"An active zone the payer controls"** = shared active zones + the payer's own per-player active
+  zones, walked in zone-definition order, then zone (contents) order, then ability order; category-2
+  modifiers (on the paid-for card's own def, carrier = the card) follow, deduped by `<id>@<entity>`.
+  (03, "Which modifiers are considered"; mirrors 06 `Candidates`/`AvailableActions`.)
+- **`Available` filters by `appliesTo`/`require`/price (counter charges individually meetable);**
+  give-up feasibility is left to `Feasible`. Affordability uses *spendable* = value − counter `min`
+  (not a hard 0 floor), for the payer's vector plus payer-named price charges, and separately for every
+  non-payer charge by holder. (03, "Solver"; "What a plan is", rules 3–4.)
+- **`for` that resolves to no entity, or no cost source → Fail** (no feasible plan); a resolved entity
+  with a null `Cost` is treated as an empty (free) cost. At `Pc` ≥ 3 modifiers are re-resolved by key
+  (structural fallback) so onUse still runs even if a modifier's `require`/price no longer holds after
+  the commit. (03, pay; fizzle-vs-fail table.)
+
+### Known gaps / for later slices
+
+- **Trigger matching in `Emit` is still a no-op (slice 7).** `pay`'s commit emits `counterChanged` /
+  `entityMoved` / `entityAttached` / `choiceForced`; these will queue triggers once slice 7 lands
+  (they wait, since the stack is non-empty during a payment). `settle`, the queue, candidate order,
+  re-entrancy and the fault limits are slice 7.
+- **Per-entity `SeenBy` / Views remain stubbed (slice 8).** A give-up or pay decision that names a
+  hidden entity is not redacted yet.
+- **Entity-granted actions and per-param action binding** are still deferred (unchanged from slice 5):
+  `AvailableActions` returns only `def.Actions`; `Bindings` throws on a parameterized action. (Cost
+  modifiers' granted-action siblings, `ActionAbility`, are untouched here.)
+- **`CostSolver` is brute force, as specified**, with no per-call memo yet (03 "Solver" permits one).
+  Fast for the small sets in the fixtures/property test; revisit if Everdell fuzz (slice 11) is slow.
