@@ -481,9 +481,12 @@ internal sealed class Machine
         }
 
         var parent = Top;
-        if (_game.Nodes[parent.Node].Effect is Call or Invoke)
+        if (_game.Nodes[parent.Node].Effect is Call or Invoke or Pay)
         {
-            return;                                      // fresh scope: nothing is handed back
+            // Fresh scope: nothing is handed back. A pay's only children are modifier onUse effects,
+            // which run in their own scope ($this = carrier, $you = payer, $card) and must not leak
+            // their bindings into the pay frame or the enclosing sequence.
+            return;
         }
 
         SetTop(parent with { Vars = frame.Vars });
@@ -593,6 +596,7 @@ internal sealed class Machine
             Repeat repeat => HandleRepeat(repeat, node, frame),
             Call call => HandleCall(call, node, frame),
             Invoke invoke => HandleInvoke(invoke, node, frame),
+            Pay pay => HandlePay(pay, node, frame),
             _ => throw new NotSupportedException(
                 $"Op '{node.Effect.GetType().Name}' (node {node.Id}, {node.Path}) is implemented in a later slice."),
         };
@@ -1401,6 +1405,285 @@ internal sealed class Machine
 
         return new Done(frame);
     }
+
+    // ---- pay: planning, commit and onUse -------------------------------------------------
+
+    /// <summary>The pay op. Pc 0/1/2 are the planning stages (modifiers, counters, give-ups); Pc 3+
+    /// run each used modifier's onUse. The three planning stages auto-resolve forced picks and fall
+    /// through within one step, so a fully-forced payment commits without asking. On completion the
+    /// plan is committed atomically; on a skip or when no feasible plan exists the op fails and
+    /// nothing has changed. docs/engine-design/03-op-reference.md, "pay".</summary>
+    private Step HandlePay(Pay pay, Node node, Frame frame)
+    {
+        if (frame.Pc >= 3)
+        {
+            return RunPayOnUse(pay, node, frame);
+        }
+
+        var solver = new CostSolver(_game, _state);
+        if (solver.BuildFromPay(pay, frame) is not { } ctx)
+        {
+            return new Fail();                                 // nothing to pay for: no feasible plan
+        }
+
+        if (frame.Picks.Count > 0 && frame.Picks[^1] == Choices.Skip)
+        {
+            return new Fail();                                 // declined at a skippable first pick
+        }
+
+        var f = frame;
+        while (true)
+        {
+            Step? step;
+            if (f.Pc == 0)
+            {
+                step = StepPayModifiers(solver, ctx, node, ref f);
+            }
+            else if (f.Pc == 1)
+            {
+                step = StepPayCounters(solver, ctx, node, ref f);
+            }
+            else if (f.Pc == 2)
+            {
+                step = StepPayGiveUps(solver, ctx, node, ref f);
+            }
+            else
+            {
+                return RunPayOnUse(pay, node, f);
+            }
+
+            if (step is not null)
+            {
+                return step;
+            }
+        }
+    }
+
+    /// <summary>Stage 0: choose cost modifiers. <c>done</c> is available once the current set is
+    /// feasible; a lone forced modifier is taken automatically; an empty set that is feasible with
+    /// nothing addable falls straight through to the counter stage.</summary>
+    private Step? StepPayModifiers(CostSolver solver, PayContext ctx, Node node, ref Frame f)
+    {
+        if (solver.ModifierStageDone(f.Picks))
+        {
+            f = f with { Pc = 1 };
+            return null;
+        }
+
+        var m = solver.ModifiersFrom(ctx, f.Picks);
+        var feasible = solver.Feasible(ctx, m);
+        var options = solver.ModifierOptions(ctx, m);
+        var canSkip = f.Skippable && m.IsEmpty;
+
+        if (feasible && options.IsEmpty)
+        {
+            f = f with { Pc = 1 };                             // auto-done: feasible, nothing left to add
+            return null;
+        }
+
+        if (options.IsEmpty)
+        {
+            return canSkip ? new Ask(f, PayDecision(ctx, node)) : new Fail();   // only skip, or no feasible plan
+        }
+
+        if (!feasible && !canSkip && options.Length == 1)
+        {
+            EmitChoiceForced(ctx.Payer, options[0]);
+            f = f with { Picks = f.Picks.Add(options[0]) };
+            return null;                                       // forced single modifier; re-evaluate the stage
+        }
+
+        return new Ask(f, PayDecision(ctx, node));
+    }
+
+    /// <summary>Stage 1: choose the counter vector the payer spends. Exactly one is bound; a lone
+    /// affordable vector is taken automatically.</summary>
+    private Step? StepPayCounters(CostSolver solver, PayContext ctx, Node node, ref Frame f)
+    {
+        if (f.Picks.Any(p => p.StartsWith(CostSolver.VectorPrefix, StringComparison.Ordinal)))
+        {
+            f = f with { Pc = 2 };
+            return null;
+        }
+
+        var m = solver.ModifiersFrom(ctx, f.Picks);
+        var options = solver.VectorOptions(ctx, m);
+        if (options.IsEmpty)
+        {
+            return new Fail();                                 // defensive: feasibility guarantees one
+        }
+
+        if (options.Length == 1)
+        {
+            EmitChoiceForced(ctx.Payer, options[0]);
+            f = f with { Picks = f.Picks.Add(options[0]), Pc = 2 };
+            return null;
+        }
+
+        return new Ask(f, PayDecision(ctx, node));
+    }
+
+    /// <summary>Stage 2: fill each give-up slot with a distinct entity. When every slot is filled the
+    /// plan is committed and the op moves to the onUse stage (Pc 3).</summary>
+    private Step? StepPayGiveUps(CostSolver solver, PayContext ctx, Node node, ref Frame f)
+    {
+        var m = solver.ModifiersFrom(ctx, f.Picks);
+        var slots = solver.GiveUpSlots(ctx, m);
+        var taken = solver.GiveUpsFrom(f.Picks);
+
+        if (taken.Length >= slots.Length)
+        {
+            CommitPay(solver, ctx, m, f.Picks);
+            f = f with { Pc = 3 };
+            return null;
+        }
+
+        var options = solver.GiveUpOptions(ctx, m, taken);
+        if (options.IsEmpty)
+        {
+            return new Fail();                                 // defensive: feasibility guarantees fillable
+        }
+
+        if (options.Length == 1)
+        {
+            EmitChoiceForced(ctx.Payer, options[0]);
+            f = f with { Picks = f.Picks.Add(options[0]) };
+            return null;
+        }
+
+        return new Ask(f, PayDecision(ctx, node));
+    }
+
+    /// <summary>Applies the committed plan in order: each modifier's price charges, then every
+    /// give-up, then the payer's vector. The onUse effects run afterwards as child frames (Pc 3+).
+    /// docs/engine-design/03-op-reference.md, "Commit".</summary>
+    private void CommitPay(CostSolver solver, PayContext ctx, ImmutableArray<ModifierInstance> m, ImmutableList<string> picks)
+    {
+        // 1. Each modifier's price charges, in M order.
+        foreach (var mod in m)
+        {
+            if (mod.Ability.Price is { } price)
+            {
+                var env = solver.ModEnv(ctx, mod);
+                foreach (var charge in price.Counters)
+                {
+                    if (new Evaluator(_game, _state).ResolveHolder(env, charge.From) is { } holder)
+                    {
+                        SpendCounter(holder, charge.Counter, charge.Amount);
+                    }
+                }
+            }
+        }
+
+        // 2. Every give-up: the cost's slots, then each modifier's price slots, in M order.
+        var slots = solver.GiveUpSlots(ctx, m);
+        var giveUps = solver.GiveUpsFrom(picks);
+        for (var i = 0; i < slots.Length && i < giveUps.Length; i++)
+        {
+            CommitGiveUp(slots[i], giveUps[i]);
+        }
+
+        // 3. The payer's vector.
+        var payer = new PlayerHolder(ctx.Payer);
+        foreach (var (counter, amount) in solver.VectorFrom(picks))
+        {
+            if (amount > 0)
+            {
+                SpendCounter(payer, counter, amount);
+            }
+        }
+    }
+
+    /// <summary>Subtracts <paramref name="amount"/> from a holder's counter (floored at its min, which
+    /// feasibility guarantees is not reached), emitting one counterChanged. Reads a fresh state each
+    /// call so repeated charges on one counter accumulate correctly.</summary>
+    private void SpendCounter(Holder holder, string counter, int amount)
+    {
+        var old = new Evaluator(_game, _state).ReadCounter(holder, counter);
+        var def = _game.Counters[counter];
+        var newValue = Math.Max(def.Min, old - amount);
+        if (newValue != old)
+        {
+            WriteCounter(holder, counter, newValue);
+            EmitCounterChanged(holder, counter, newValue - old, newValue);
+        }
+    }
+
+    private void CommitGiveUp(GiveUpSlot slot, EntityId entity)
+    {
+        var evaluator = new Evaluator(_game, _state);
+        var zone = evaluator.ResolveZone(slot.Env, slot.To);
+        if (zone is not { } zoneId)
+        {
+            return;
+        }
+
+        if (slot.Under is { } underRef)
+        {
+            if (evaluator.ResolveEntity(slot.Env, underRef) is { } host)
+            {
+                AttachOneEntity(entity, host, zoneId);
+            }
+
+            return;
+        }
+
+        if (MoveOneEntity(entity, zoneId, Position.Default) is { } fromZone)
+        {
+            EmitEntityMoved(entity, fromZone, zoneId);
+        }
+    }
+
+    /// <summary>Moves an entity into <paramref name="zone"/> (unless already there) and sets its host:
+    /// the attach half of a give-up with <c>under</c>. Mirrors <see cref="HandleAttach"/> per entity.</summary>
+    private void AttachOneEntity(EntityId id, EntityId host, ZoneId zone)
+    {
+        var entity = _state.Entities[id];
+        ZoneId fromZone;
+        if (entity.Zone.Equals(zone))
+        {
+            fromZone = entity.Zone;
+            _state = _state with { Entities = _state.Entities.SetItem(id, entity with { Host = host }) };
+        }
+        else
+        {
+            if (MoveOneEntity(id, zone, Position.Default) is not { } moved)
+            {
+                return;                                        // no empty slot: the give-up could not land
+            }
+
+            fromZone = moved;
+            var placed = _state.Entities[id];
+            _state = _state with { Entities = _state.Entities.SetItem(id, placed with { Host = host }) };
+        }
+
+        EmitEntityAttached(id, host, fromZone, zone);
+    }
+
+    /// <summary>Pc 3+: run each used modifier's onUse effect in M order, as a fresh-scope child frame
+    /// with $you = payer, $this = the carrier and $card = the entity being paid for.</summary>
+    private Step RunPayOnUse(Pay pay, Node node, Frame frame)
+    {
+        var solver = new CostSolver(_game, _state);
+        if (solver.BuildFromPay(pay, frame) is not { } ctx)
+        {
+            return new Done(frame);                            // the context is gone; no onUse left to run
+        }
+
+        var onUseMods = solver.ModifiersFrom(ctx, frame.Picks).Where(mod => mod.OnUseNode is not null).ToImmutableArray();
+        var index = frame.Pc - 3;
+        if (index < onUseMods.Length)
+        {
+            var mod = onUseMods[index];
+            var child = new Frame(mod.OnUseNode!.Value, 0, null, ctx.Payer, mod.Carrier, ctx.CardVars, ImmutableList<string>.Empty, false);
+            return new Push(frame with { Pc = frame.Pc + 1 }, child);
+        }
+
+        return new Done(frame);
+    }
+
+    private static Decision PayDecision(PayContext ctx, Node node) =>
+        new(ctx.Payer, DecisionKind.Choice, node.Id, null);
 
     private static FieldType ParamKind(ProcedureDef proc, string name)
     {

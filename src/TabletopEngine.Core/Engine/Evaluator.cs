@@ -71,8 +71,17 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         ExistsCond exists => CountTarget(env, exists.Of) > 0,
         HoldsCond holds => EvalHolds(env, holds),
         SamePlayerCond same => ResolvePlayer(env, same.A) is { } a && ResolvePlayer(env, same.B) is { } b && a.Equals(b),
-        _ => throw new NotSupportedException($"Condition '{condition.GetType().Name}' is not evaluated yet (canPay: slice 6)."),
+        CanPayCond canPay => EvalCanPay(env, canPay),
+        _ => throw new NotSupportedException($"Condition '{condition.GetType().Name}' is not evaluated."),
     };
+
+    /// <summary>docs/engine-design/02-types.md: "canPay runs the payment solver in yes/no mode."
+    /// False when <c>for</c> resolves to no entity.</summary>
+    private bool EvalCanPay(EvalEnv env, CanPayCond canPay)
+    {
+        var solver = new CostSolver(_game, _state);
+        return solver.BuildFromCanPay(env, canPay) is { } ctx && solver.CanPay(ctx);
+    }
 
     private int Arith(EvalEnv env, ArithExpr ar)
     {
@@ -369,8 +378,9 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
                 return env.This;
             case "$it":
                 return env.It;
-            case "$card":
-                return null;       // the entity being paid for; set inside a cost modifier (slice 6)
+
+            // "$card" (the entity being paid for) is bound as the ordinary variable "card" inside a
+            // cost modifier / onUse scope, so it falls through to the generic $-variable path below.
         }
 
         if (variable.StartsWith('$'))

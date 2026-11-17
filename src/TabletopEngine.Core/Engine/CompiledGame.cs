@@ -33,6 +33,7 @@ internal sealed class CompiledGame
     public required ImmutableArray<PlayerId> Seats { get; init; }
     public required ImmutableSortedDictionary<string, int> ActionNodeById { get; init; }
     public required ImmutableSortedDictionary<string, int> AbilityNode { get; init; }      // "<defId>/<abilityName>" -> node id
+    public required ImmutableSortedDictionary<string, int> ModifierOnUseNode { get; init; }   // "<defId>/<modifierId>" -> onUse node id
     public required ImmutableSortedDictionary<string, int> ProcedureNode { get; init; }    // procedure name -> node id
     public required ImmutableArray<ImmutableArray<int>> PhaseEnterNodes { get; init; }
     public required ImmutableArray<ImmutableArray<int>> PhaseExitNodes { get; init; }
@@ -62,6 +63,7 @@ internal static class GameLoader
 
         var builders = new List<NodeBuilder>();
         var abilityNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
+        var modifierOnUse = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var procedureNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
 
         int Number(Effect effect, string path)
@@ -134,8 +136,8 @@ internal static class GameLoader
                     case ActionAbility action:
                         Number(action.Action.Effect, $"{abilityPath}/action/effect");
                         break;
-                    case CostModifierAbility { OnUse: { } onUse }:
-                        Number(onUse, $"{abilityPath}/onUse");
+                    case CostModifierAbility cm when cm.OnUse is { } onUse:
+                        modifierOnUse[$"{id}/{cm.Id}"] = Number(onUse, $"{abilityPath}/onUse");
                         break;
                 }
             }
@@ -228,6 +230,7 @@ internal static class GameLoader
             Seats = def.Game.Seats.Select(s => new PlayerId(s)).ToImmutableArray(),
             ActionNodeById = actionNodeById.ToImmutable(),
             AbilityNode = abilityNode.ToImmutable(),
+            ModifierOnUseNode = modifierOnUse.ToImmutable(),
             ProcedureNode = procedureNode.ToImmutable(),
             PhaseEnterNodes = phaseEnter.ToImmutable(),
             PhaseExitNodes = phaseExit.ToImmutable(),

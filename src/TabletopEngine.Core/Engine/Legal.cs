@@ -184,8 +184,46 @@ internal static class Legal
             case ForEach { Order: IterOrder.Chooser }:
                 var (remaining, canStop) = Choices.ForEachOffer(game, state, frame);
                 return canStop ? remaining.Add(Choices.Done) : remaining;
+            case Pay pay:
+                return PayOptions(game, state, pay, frame);
             default:
                 throw new NotSupportedException($"No options for '{game.Nodes[frame.Node].Effect.GetType().Name}'.");
+        }
+    }
+
+    /// <summary>The keys offered at the current <c>pay</c> planning stage (frame.Pc 0/1/2), recomputed
+    /// from state. The handler in <see cref="Machine"/> composes the same lists.
+    /// docs/engine-design/03-op-reference.md, "Planning".</summary>
+    private static ImmutableArray<string> PayOptions(CompiledGame game, GameState state, Pay pay, Frame frame)
+    {
+        var solver = new CostSolver(game, state);
+        if (solver.BuildFromPay(pay, frame) is not { } ctx)
+        {
+            return ImmutableArray<string>.Empty;
+        }
+
+        var m = solver.ModifiersFrom(ctx, frame.Picks);
+        switch (frame.Pc)
+        {
+            case 0:
+                var offered = solver.ModifierOptions(ctx, m).ToBuilder();
+                if (solver.Feasible(ctx, m))
+                {
+                    offered.Add(Choices.Done);
+                }
+
+                if (frame.Skippable && m.IsEmpty)
+                {
+                    offered.Add(Choices.Skip);
+                }
+
+                return offered.ToImmutable();
+            case 1:
+                return solver.VectorOptions(ctx, m);
+            case 2:
+                return solver.GiveUpOptions(ctx, m, solver.GiveUpsFrom(frame.Picks));
+            default:
+                return ImmutableArray<string>.Empty;   // Pc >= 3 (running onUse) never asks
         }
     }
 
