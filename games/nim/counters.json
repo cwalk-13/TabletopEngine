@@ -1,0 +1,6 @@
+{
+  "counters": [
+    { "id": "pile", "scope": "game", "start": 15 },
+    { "id": "wins", "scope": "player" }
+  ]
+}

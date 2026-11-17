@@ -1,0 +1,3 @@
+{
+  "scoring": { "lines": [ { "id": "wins", "value": { "counter": "wins", "of": "$you" } } ] }
+}

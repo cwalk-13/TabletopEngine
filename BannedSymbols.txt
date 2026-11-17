@@ -1,0 +1,8 @@
+# Enforced by Microsoft.CodeAnalysis.BannedApiAnalyzers (RS0030) in the engine library
+# projects (Definitions, Core, Testing). See docs/engine-design/07-build-order.md slice 0
+# and docs/engine-design/01-design.md "Determinism rules".
+T:System.Random;Determinism rule 2: the engine RNG is PCG-32 (TabletopEngine.Core.RngState), not System.Random.
+M:System.Guid.NewGuid;Determinism rule 4: no GUIDs inside the engine.
+P:System.DateTime.Now;Determinism rule 4: no clock reads inside the engine.
+T:System.Collections.Generic.Dictionary`2;Determinism rule 1: use ImmutableSortedDictionary; Dictionary enumeration order is not a contract.
+T:System.Collections.Generic.HashSet`1;Determinism rule 1: use ImmutableSortedDictionary/ImmutableList/ImmutableArray; HashSet enumeration order is not a contract.
