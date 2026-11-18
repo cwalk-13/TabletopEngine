@@ -402,3 +402,65 @@ None. `GameEngine`/`GameJson` are unchanged. Internal only:
   modifiers' granted-action siblings, `ActionAbility`, are untouched here.)
 - **`CostSolver` is brute force, as specified**, with no per-call memo yet (03 "Solver" permits one).
   Fast for the small sets in the fixtures/property test; revisit if Everdell fuzz (slice 11) is slow.
+
+## Slice 7 (Agent C) — 2026-11-17, branch `engine/slices-6-9`
+
+**Status:** build + tests green (Debug and Release). 186 tests pass (Core 77, Definitions 108,
+EverdellDuo 1) — the 5 new Core tests (`TriggerScenarioTests`) are the slice-7 proof. Continues on
+`engine/slices-6-9`.
+
+### Build / test commands
+
+```
+dotnet build        # warnings-as-errors
+dotnet test
+```
+
+Run from repo root (`TabletopEngine.slnx`).
+
+### Public surface added
+
+None. Internal only:
+- `CompiledGame.RuleTriggers` (`event -> game rules`, definition order) and `CompiledGame.EntityTriggers`
+  (`event -> defId -> triggers`, ability order), plus the `TriggerRef(DefId, AbilityIndex, Node)`
+  record; both maps are built in the load walk.
+- `Machine`: `Emit` now calls `MatchTriggers`; `CandidateEntities`/`SeatsFromActive` give the candidate
+  order; `HandleSettle` drives `settle`; a `_fault` field lets a handler (settle) fault the action.
+- `Evaluator.MatchesEventFilter` (+ `MatchesField`): a trigger `where` filter against an event.
+
+The queue/limit loop and the Step/Depth/Trigger faults were already in `Run` (slice 3), and invoke
+re-entrancy (`IsAbilityResolving`) in slice 4; slice 7 wires the matching that feeds them and proves
+them.
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **The trigger index is two maps, not the spec's single `TriggersByEvent`.** `RuleTriggers` (event →
+  rules, definition order) and `EntityTriggers` (event → defId → refs, ability order) give O(1) lookup
+  per candidate entity during the scan, matching "TriggersByEvent says which definitions are worth
+  looking at, so most entities are skipped." (06-core-loop.md, "Candidates".)
+- **Matching dispatches on the `FieldMatch`'s set slot** (Player / Entity / Zone / Number / Text),
+  which is equivalent to "by the field's declared type" since `FieldMatch` is already typed. An entity
+  field matches when the event's entity is among `ResolveTarget` of the match's selector/reference; a
+  bare reference (`$this`, `$event.x` — a `Target.Var` that is not a bound list variable) resolves via
+  `ResolveEntity`. (06, "Matches"; 02-types.md, `FieldMatch`.)
+- **`settle` counts its triggers toward `MaxTriggersPerAction`** via a handler-set `_fault` that `Run`
+  returns at the top of its next iteration; the working state is dropped on a fault, so the extra
+  `Done`-pop is harmless. `settle` pushes each queued trigger as its own root above itself and is Done
+  when the queue empties. (03-op-reference.md, settle; 06, "Frame protocol".)
+- **Candidate order and controller.** Rules first (Source/Controller null), then entities in shared
+  active zones (Controller null), then each seat's active per-player zones with the seat scan starting
+  at `Flow.Active` (first seat when none) and wrapping; Controller is the zone's owning seat. Within a
+  zone, entities are in zone order; an entity's trigger abilities in ability order. (06, "Candidates".)
+- **The looping fault is `TriggerLimit`** (the queue overflows before the step limit), and `Apply`
+  returns the input `GameState` reference-equal (the working state is discarded on a fault). (06,
+  "Apply, Run and Unwind".)
+
+### Known gaps / for later slices
+
+- **`SeenBy` is still "every seat"; Views / log redaction are slice 8.** Trigger matching reads an
+  event's `Fields`, not `SeenBy`, so it is unaffected.
+- **Entity-granted actions and per-param action binding** remain deferred (unchanged from slice 5).
+- **`CandidateEntities` scans every entity in active zones** and filters by def (fast path: events no
+  rule/def listens on are skipped entirely). A reverse "active zones a trigger-bearing def occupies"
+  index could speed the Everdell fuzz (slice 11) if the linear scan shows up; not needed for the
+  fixtures.
