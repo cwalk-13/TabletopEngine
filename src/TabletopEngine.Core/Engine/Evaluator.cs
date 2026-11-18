@@ -500,7 +500,11 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         List<EntityId> result;
         var fromRefOrAnyOf = false;
 
-        if (selector.Ref is { } refName)
+        if (selector.Spread is { } spreadSpec)
+        {
+            result = ResolveSpread(env, spreadSpec);
+        }
+        else if (selector.Ref is { } refName)
         {
             result = _game.Def.Selectors.TryGetValue(refName, out var named)
                 ? [.. ResolveSelector(env, named)]
@@ -754,6 +758,100 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
 
         var at = Eval(env, slotIn.At);
         return at >= 0 && at < rows.Length ? rows[at] : ImmutableArray<int>.Empty;
+    }
+
+    /// <summary>A bounded graph closure over a <c>tables</c>-defined adjacency
+    /// (docs/engine-design/09-spatial-extension.md), reusing the same slot-row shape
+    /// <see cref="TableRow"/> reads for <c>slotIn</c>. Pure and terminating — <c>visited</c> only
+    /// grows, bounded by the number of cells.</summary>
+    private List<EntityId> ResolveSpread(EvalEnv env, SpreadSpec spec)
+    {
+        var seeds = ResolveTarget(env, spec.Seed);
+        if (seeds.IsEmpty || !_game.Def.Tables.TryGetValue(spec.Via, out var adjacency))
+        {
+            return [];
+        }
+
+        var maxSteps = spec.MaxSteps is { } m ? Eval(env, m) : int.MaxValue;
+
+        // Cells are entities with a slot; adjacency rows are slot indices. Scope the slot->entity
+        // map to the seeds' zone(s) so per-zone slot numbering never collides across boards.
+        var zones = new List<ZoneId>();
+        foreach (var seed in seeds)
+        {
+            if (_state.Entities.TryGetValue(seed, out var inst) && !zones.Contains(inst.Zone))
+            {
+                zones.Add(inst.Zone);
+            }
+        }
+
+        var bySlot = ImmutableSortedDictionary.CreateBuilder<int, EntityId>();
+        foreach (var (id, inst) in _state.Entities)
+        {
+            if (inst.Slot is { } s && zones.Contains(inst.Zone) && !bySlot.ContainsKey(s))
+            {
+                bySlot.Add(s, id);
+            }
+        }
+
+        bool Enter(EntityId e) => spec.Enter is null || Holds(env with { It = e }, spec.Enter);
+        bool Land(EntityId e) => spec.Land is null || Holds(env with { It = e }, spec.Land);
+
+        var members = new List<EntityId>();
+        var visited = new List<EntityId>();
+        var frontier = new List<EntityId>();
+        foreach (var seed in seeds)
+        {
+            if (_state.Entities.ContainsKey(seed) && !visited.Contains(seed))
+            {
+                visited.Add(seed);
+                frontier.Add(seed);
+                if (Land(seed))
+                {
+                    members.Add(seed);
+                }
+            }
+        }
+
+        var step = 0;
+        while (frontier.Count > 0 && step < maxSteps)
+        {
+            step++;
+            var next = new List<EntityId>();
+            foreach (var node in frontier)
+            {
+                if (_state.Entities[node].Slot is not { } slot || slot < 0 || slot >= adjacency.Length)
+                {
+                    continue;
+                }
+
+                foreach (var nbrSlot in adjacency[slot])
+                {
+                    if (!bySlot.TryGetValue(nbrSlot, out var nbr))
+                    {
+                        continue;
+                    }
+
+                    if (!members.Contains(nbr) && Land(nbr))
+                    {
+                        members.Add(nbr);
+                    }
+
+                    if (!visited.Contains(nbr))
+                    {
+                        visited.Add(nbr);
+                        if (Enter(nbr))
+                        {
+                            next.Add(nbr);
+                        }
+                    }
+                }
+            }
+
+            frontier = next;
+        }
+
+        return members;
     }
 
     private PropValue? GetProp(EntityId? entity, string propName)
