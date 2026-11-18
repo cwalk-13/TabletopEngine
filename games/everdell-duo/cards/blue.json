@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "bridge": { "extends": ["construction", "governance"], "props": { "points": 0 },
+      "cost": { "counters": { "pebble": 2 } },
+      "abilities": [
+        { "type": "named", "name": "onPlay", "effect": { "op": "gain", "to": "$this", "counter": "point", "amount": 3 } },
+        { "type": "action", "action": {
+            "id": "placeWorkerByBridge", "slot": "main",
+            "params": { "space": { "ref": "visitable", "where": { "area": { "not": "event" } }, "hosting": { "kind": "worker" } } },
+            "require": { "all": [
+              { "lt": [ { "counter": "sun", "of": "game" }, 6 ] },
+              { "exists": { "zone": "workers:$you" } },
+              { "gte": [ { "counter": "point", "of": "$this" }, 1 ] } ] },
+            "effect": { "op": "seq", "steps": [
+              { "op": "lose", "from": "$this", "counter": "point" },
+              { "op": "call", "procedure": "placeOn", "args": { "space": "$space" } } ] } } } ] },
+
+    "clocktower": { "extends": ["construction", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 2, "resin": 1 } },
+      "abilities": [
+        { "type": "named", "name": "onPlay", "effect": { "op": "gain", "to": "$this", "counter": "point", "amount": 2 } },
+        { "type": "trigger", "on": "workerPlaced",
+          "where": { "player": "$you", "space": { "where": { "area": "farm" } } },
+          "if": { "gte": [ { "counter": "point", "of": "$this" }, 1 ] },
+          "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+            { "op": "lose", "from": "$this", "counter": "point" },
+            { "op": "invoke", "target": "$event.space", "ability": "visit" } ] } } } ] },
+
+    "courthouse": { "extends": ["construction", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1, "pebble": 2 } },
+      "abilities": [
+        { "type": "named", "name": "onPlay", "effect": { "op": "gain", "to": "$this", "counter": "point", "amount": 3 } },
+        { "type": "costModifier", "id": "courthouse",
+          "require": { "gte": [ { "counter": "point", "of": "$this" }, 1 ] },
+          "change": { "type": "reduce", "any": 1 },
+          "price": { "counters": [ { "from": "$this", "counter": "point" } ] } } ] },
+
+    "crane": { "extends": ["construction", "governance"], "props": { "points": 1 },
+      "cost": { "giveUp": [ { "from": { "zone": "hand:$you" }, "to": "discard" } ] },
+      "abilities": [
+        { "type": "costModifier", "id": "crane", "group": "star",
+          "appliesTo": { "where": { "type": "construction" } },
+          "change": { "type": "reduce", "any": 3 },
+          "price": { "giveUp": [ { "from": "$this", "to": "discard" } ] } } ] },
+
+    "dungeon": { "extends": ["construction", "governance"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 1, "resin": 1 } },
+      "abilities": [
+        { "type": "costModifier", "id": "dungeon", "group": "star",
+          "appliesTo": { "zone": ["hand:$you", "meadow"] },
+          "require": { "lt": [ { "counter": "uses", "of": "$this" }, 2 ] },
+          "change": { "type": "reduce", "any": 3 },
+          "price": { "giveUp": [ { "from": { "zone": "hand:$you", "where": { "type": "critter" } }, "to": "tucked", "under": "$this" } ] },
+          "onUse": { "op": "gain", "to": "$this", "counter": "uses" } } ] },
+
+    "gazette": { "extends": ["construction", "governance"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 2, "resin": 1 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed", "where": { "player": "$you", "from": "hand:$you" },
+          "effect": { "op": "gain", "counter": "point" } } ] },
+
+    "skyBridge": { "extends": ["construction", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 3, "resin": 1 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed",
+          "where": { "player": "$opponent", "card": { "where": { "type": "construction" } } },
+          "effect": { "op": "gain", "counter": "point" } } ] },
+
+    "diplomat": { "extends": ["critter", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed",
+          "where": { "player": "$opponent", "card": { "where": { "type": "critter" } } },
+          "effect": { "op": "gain", "counter": "point" } } ] },
+
+    "innkeeper": { "extends": ["critter", "governance"], "props": { "points": 1 },
+      "cost": { "giveUp": [ { "from": { "zone": "hand:$you" }, "to": "discard" } ] },
+      "abilities": [
+        { "type": "costModifier", "id": "innkeeper", "group": "star",
+          "appliesTo": { "where": { "type": "critter" } },
+          "change": { "type": "reduce", "counters": { "berry": 3 } },
+          "price": { "giveUp": [ { "from": "$this", "to": "discard" } ] } } ] },
+
+    "judge": { "extends": ["critter", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [
+        { "type": "costModifier", "id": "judge", "change": { "type": "substitute", "group": "resource", "count": 1 } } ] },
+
+    "masterBuilder": { "extends": ["critter", "governance"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 4 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed",
+          "where": { "player": "$you", "card": { "where": { "type": "construction" } } },
+          "effect": { "op": "seq", "steps": [
+            { "op": "chooseCounter", "from": ["twig", "resin", "pebble"], "bind": "r" },
+            { "op": "gain", "bag": "$r" } ] } } ] },
+
+    "shopkeeper": { "extends": ["critter", "governance"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed",
+          "where": { "player": "$you", "card": { "where": { "type": "critter" }, "not": "$this" } },
+          "effect": { "op": "gain", "counter": "berry" } } ] },
+
+    "stargazer": { "extends": ["critter", "governance"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [
+        { "type": "trigger", "on": "cardPlayed", "where": { "player": "$you", "from": "meadow" },
+          "effect": { "op": "gain", "counter": "point" } } ] },
+
+    "trailGuide": { "extends": ["critter", "governance"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [
+        { "type": "costModifier", "id": "trailGuide", "group": "star",
+          "appliesTo": { "zone": ["hand:$you", "meadow"] },
+          "require": { "lt": [ { "counter": "uses", "of": "$this" }, 2 ] },
+          "change": { "type": "reduce", "any": 3 },
+          "price": { "giveUp": [ { "from": { "zone": "hand:$you", "where": { "type": "construction" } }, "to": "tucked", "under": "$this" } ] },
+          "onUse": { "op": "gain", "to": "$this", "counter": "uses" } } ] }
+  }
+}
