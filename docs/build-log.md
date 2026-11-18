@@ -681,3 +681,92 @@ determinism, and the scenario runner (pass, failed expectation, rejected action)
 - **`checks.metrics` / `BalanceLab` / the `balance` command** are the balance feature (`08`, slices
   13–16), deliberately not in slice 9.
 - **`Describe` labels** remain un-pinned (noted in slice 8); the CLI is now their consumer.
+
+## Slice 10 (Agent D) — 2026-11-18, branch `engine/everdell`
+
+**Status: BLOCKED on a frozen-engine gap. The full Everdell Duo definition is authored and
+`validate` is green, but the game CANNOT run end-to-end, so the slice-10 proof (scenarios pass,
+coverage) cannot be met without an engine change. No `src/` was touched.** Branched off
+`engine/slices-6-9`.
+
+### What was built (data only, under `games/everdell-duo/`)
+
+The complete competitive definition, from `docs/engine-design/05`, with the previously-missing
+data filled in from card/tile photos (see `games/everdell-duo/card-data-from-photos.md`):
+- Shared files: `game`, `counters`, `zones`+`tables`+`selectors`, `events`, `archetypes`,
+  `procedures`, `actions`+`rules`, `flow`, `setup`, `scoring`+`checks`.
+- `board.json` (worker, 4 Farms, 2 River spaces, 6 Event spaces).
+- `tiles/river.json` — all 20 River tiles (8 special + 12 plain-gain, one copy each).
+- `tiles/events.json` — all 32 Event tiles (6 per set A–E + Faire + Journey; sets A/B/C absolute,
+  D/E comparative via the Tourism `values` mine/theirs pattern).
+- `cards/{green,tan,red,blue,purple}.json` — all 80 cards with cost, printed `points`, and the
+  `star` cost-modifier group (Crane, Innkeeper, Dungeon, Trail Guide only; ruling #3 left as the
+  doc's default).
+
+### Validation status
+
+`dotnet run --project src/TabletopEngine.Cli -- validate games/everdell-duo` → **OK, no errors**
+(145 entity defs). One authoring deviation from doc 05 was needed to parse: a `rules[]` entry is a
+bare trigger with **no `type` field** (doc 05 wrote `"type": "trigger"`, which the parser rejects
+as an unknown property).
+
+**`checks.expect` is NOT enforced by `validate`.** Confirmed the slice 0–2 gap is still open: the
+`Expectation` type parses and round-trips, but nothing in `src/` evaluates `checks.expect`
+(no evaluation in `DefinitionValidator` or `GameEngine.Load`; engine frozen at slice 9). The five
+expect rows are authored and correct, but to actually enforce them the test project must evaluate
+them itself (planned: count entity defs by kind/props against the fresh components).
+
+### BLOCKER — the engine cannot run parameterized or entity-granted actions (deferred "slice 4", never built)
+
+`play games/everdell-duo` faults on the first turn:
+`Action 'placeWorker' has parameters; per-param candidate binding arrives with entities (slice 4).`
+
+Two documented action-layer vocabulary features (04-definition-schema.md "actions" and "Ability
+by type: action") are unimplemented in the frozen engine:
+
+1. **Per-param candidate action binding.** `src/TabletopEngine.Core/Engine/Legal.cs:90` `Bindings`
+   throws `NotSupportedException` for any action whose `params` is non-empty. Everdell's three main
+   actions — `placeWorker` (`space`), `playCard` (`card`), `takeCard` (`card`) — all use `params`,
+   so `LegalActions` throws before the first move. Every build-log entry from slice 4 onward lists
+   this as deferred ("`Bindings` throws on a parameterized action"); it was never implemented.
+2. **Entity-granted actions (`ability.type: "action"`).** `Legal.cs:80` `AvailableActions` returns
+   only `game.Def.Actions` and never scans entity `ActionAbility`s in active zones. **Bridge** is
+   the one Everdell card whose ability is a granted action (`placeWorkerByBridge`); its ability is
+   silently inert. **Bridge therefore cannot be expressed as designed** in the implemented
+   vocabulary — the clean "a card cannot be expressed" trigger.
+
+Both are frozen-engine gaps, not data bugs. Per the task's "do not change `src/`; STOP and report",
+no workaround was applied and no engine change was made.
+
+### The card the vocabulary could NOT express
+
+- **Bridge** (`cards/blue.json`) — needs entity-granted actions (`type: "action"`), unimplemented.
+  Its `onPlay` (place 3 points on the card) works; its granted alt-placement action does nothing.
+
+### Card data still missing from both PDFs
+
+None. The two PDFs plus the user's card/tile photos closed the entire missing-data list in doc 05
+(costs, points, star icons, all 32 Event tiles, all 20 River tiles). The only open **ruling** is #3
+(the printed ★ is on more cards than the `star` group); costs/points do not depend on it.
+
+### A note on a pure-data workaround (NOT applied — awaiting direction)
+
+The `params` main actions (1) could be re-authored as parameterless actions that pick their target
+with an internal `chooseEntity` (engine-supported), avoiding the throw for `placeWorker`/`playCard`/
+`takeCard`. That abandons the documented `params` legality model and still leaves Bridge (2)
+inexpressible. Whether to (a) implement the deferred slice-4 action binding in the engine as a
+general vocabulary change with an op-level test (the process 07-build-order.md §Slices permits, to
+be logged in `docs/vocabulary-changes.md`), or (b) accept the data workaround and rework Bridge, is
+a design/engine decision left to the owner.
+
+### How to run (once unblocked)
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet run --project src/TabletopEngine.Cli -- validate games/everdell-duo   # green today
+dotnet run --project src/TabletopEngine.Cli -- play     games/everdell-duo   # throws today (blocker)
+```
+
+Scenarios (one per card / Farm / River tile / Event tile) and the coverage proof are **not written**:
+they require the engine to run the actions, which it cannot today. They are the remaining slice-10
+work, gated on the blocker above.
