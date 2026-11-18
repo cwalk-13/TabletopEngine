@@ -578,3 +578,106 @@ asserts a card played to the public zone becomes visible to both seats with un-r
   the CLI (slice 9) is the first real consumer and may want to pin a format.
 - **Entity-granted actions / per-param binding** remain deferred (unchanged since slice 5); they do not
   affect the view layer.
+
+## Slice 9 (Agent C) — 2026-11-18, branch `engine/slices-6-9`
+
+**Status:** build + tests green (Debug and Release), 0 warnings. 200 tests pass (Core 84,
+Definitions 108, EverdellDuo 1, **Testing 7 — new**). The CLI proof ran by hand:
+`simulate games/pig --games 10000` is clean (0 failures, exit 0, ~1.6 ms/game, 0 nodes unreached).
+Continues on `engine/slices-6-9`.
+
+**THE ENGINE IS NOW FROZEN.** Slice 9 is the last slice that may touch `src/TabletopEngine.Core` or
+`src/TabletopEngine.Definitions`. From here, work changes only `games/`, `src/TabletopEngine.Testing`,
+`src/TabletopEngine.Cli` and the test projects. Slices 10–12 (Everdell data, fuzz/golden master, the
+anti-drift gate) and the balance feature (`08-simulation-and-balance.md`, slices 13–16) are all
+out-of-core by construction and add to this surface without rewriting it.
+
+### Build / test commands
+
+```
+dotnet build                 # warnings-as-errors
+dotnet test                  # Debug
+dotnet test -c Release
+dotnet run --project src/TabletopEngine.Cli -- simulate games/pig --games 10000   # the proof
+```
+
+Run from repo root (`TabletopEngine.slnx`). dotnet 10 is at `/usr/local/share/dotnet` (see the
+`dotnet-build-test-env` note); put it on PATH first.
+
+### Public surface added — what Everdell and the balance feature build on
+
+New project `TabletopEngine.Testing`:
+- `interface IAgent { GameAction Choose(PlayerView view, ImmutableArray<GameAction> legal); }` — the
+  pluggable decision maker. `RandomAgent` is the uniform baseline; its RNG is the engine's own PCG-32
+  on a stream separate from every game RNG.
+- `Simulator.Play(engine, setup, agents, SimOptions?) → GameRecord` — one recorded game (with optional
+  per-action save/reload and checkpoints). `Simulator.Fuzz(engine, games, seed, FuzzOptions?) →
+  FuzzReport` — thousands of seeded random games, every correctness invariant checked, parallel across
+  cores, deterministic report. `Simulator.RandomAgents(engine, seed)` — one random agent per seat.
+- `InvariantChecker.Check(engine, before, action, result) → ImmutableArray<string>` — the fuzz
+  invariant table (faults, rejections, counter bounds, entity conservation, no dead ends, view leaks,
+  author `checks.invariants`); empty = clean.
+- `Replayer.Replay(engine, record) → ReplayResult` — a record replays to the same bytes; a fuzz
+  failure's record reproduces the exact failure.
+- `ScenarioRunner.Run(engine, Scenario) → ScenarioResult` — plays a `Scenario(Id, Start, Actions,
+  Expect)` (expectations are `NamedCondition`s in the card language) and reports pass/fail. Per-card
+  tests for slice 10.
+- Records: `SimOptions`, `FuzzOptions`, `FuzzReport` (incl. `NodesNeverReached`, the dead-content list),
+  `Scenario`, `ScenarioResult`.
+
+New project `TabletopEngine.Cli` — `validate | simulate | replay | play <gamePath> [options]`. Exit 0
+on success, 1 on a CI-gating failure, 2 on a usage error. `simulate` prints the fuzz report and gates
+on failures; `play` prints a seeded random transcript (via `Describe`) and writes a `GameRecord` with
+`--out` (the golden-master recording path for slice 11); `replay <gamePath> <recordPath>` reports any
+divergence.
+
+Engine (`src/Core`) — the last, minimal Core change before the freeze: an **opt-in** `RunTrace`
+(internal) threaded through `Machine.NewGame`/`Machine.Apply`. When present the machine counts each
+node execution (for coverage) and keeps the worst step/trigger counts; a plain `Apply` passes `null`
+and pays nothing. Serialized state, determinism and the public `GameEngine` surface are unchanged. Plus
+`[InternalsVisibleTo("TabletopEngine.Testing")]` so the harness can read the compiled node table, the
+`Evaluator` (author invariants / scenario expectations) and the view projection (leak check).
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **Node coverage needed an engine hook; the design says "the machine counts executions per effect
+  node".** Implemented as the opt-in `RunTrace` incremented once per `StepTop` (the single node-dispatch
+  point), threaded through `NewGame` (so setup/flow nodes are counted and never falsely reported as
+  dead) and `Apply`. `FuzzReport.NodesNeverReached` lists the definition paths of nodes with zero hits
+  across the whole run. (01-design.md, "Fuzz playthroughs"; 02-types.md, `FuzzReport`.)
+- **Per-game seed derivation.** Each game's `GameSetup.Seed` is a 64-bit value folded from the master
+  seed and the game index via PCG, so games are independent and any one game re-runs in isolation from
+  its index. Agents are seeded per seat on their own streams. (01-design.md: "agent randomness is
+  separate from the game RNG".)
+- **Parallel == serial.** `Fuzz` is a `Parallel.For` with per-thread accumulators merged under a lock;
+  the report is made order-independent (failures sorted by index, coverage summed, step/trigger counts
+  max-folded), so parallelism changes only timing. A test asserts `Parallelism:1` equals `Parallelism:8`.
+  (01-design.md: "fuzzing spreads across cores".)
+- **`SimOptions` round-trip/checkpoint cadence.** `RoundTripEvery` serializes-and-reloads the live
+  state every N actions (the mid-effect save proof); `CheckpointEvery` stamps a hash the replay checks.
+  Both default off. (01-design.md, "Replay tests".)
+- **Scenario "starting-state patch" → an authored `GameState Start`.** Rather than a patch language, a
+  `Scenario` carries a full starting state (built from `NewGame` or authored JSON) plus the script and
+  the expectations. Flexible enough for Everdell's set-up-a-position card tests, no new schema. (Noted
+  as a scoping choice; 01-design.md, "Card scenarios".)
+
+### The proof
+
+`SimulatorProofTests`: (1) `Simulator.Fuzz(pig, 10000, 1)` returns no failures, no unreached nodes, and
+non-zero instrumentation — the `simulate games/pig --games 10000` proof as a test. (2) A pig definition
+with a planted invariant ("both scores below 30", which every finished game breaks at its last action)
+fuzzed → `report.Failures` non-empty, each reason names `planted`; the first failing record replays
+through `Replayer` with no divergence **and**, re-run action-by-action through `InvariantChecker`,
+reproduces the same `planted` violation at the record's final action. Plus parallel==serial, node
+coverage naming an unreachable branch, replay-through-checkpoints across save/reload, agent
+determinism, and the scenario runner (pass, failed expectation, rejected action).
+
+### Known gaps / for later (out-of-core, additive)
+
+- **`Fuzz` retains every failing record** (no `MaxFlaggedRecords` cap). Fine here (clean runs retain
+  nothing); the retention cap is a balance-feature concern (`08`, slice 15).
+- **`play` is seeded random auto-play**, not an interactive stdin loop — enough for transcripts and the
+  golden-master recording workflow; an interactive mode is a later CLI addition.
+- **`checks.metrics` / `BalanceLab` / the `balance` command** are the balance feature (`08`, slices
+  13–16), deliberately not in slice 9.
+- **`Describe` labels** remain un-pinned (noted in slice 8); the CLI is now their consumer.
