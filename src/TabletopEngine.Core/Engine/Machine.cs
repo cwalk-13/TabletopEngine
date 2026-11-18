@@ -36,6 +36,7 @@ internal sealed class Machine
     private readonly List<GameEvent> _events = [];
     private int _steps;
     private int _triggersRun;
+    private Fault? _fault;                          // set by a handler (settle) that must fault the whole action
 
     private Machine(CompiledGame game, GameState state)
     {
@@ -363,6 +364,11 @@ internal sealed class Machine
     {
         while (true)
         {
+            if (_fault is not null)
+            {
+                return _fault;                         // a handler (settle) exceeded a limit; the working state is dropped
+            }
+
             _steps++;
             if (_steps > _game.Limits.MaxStepsPerAction)
             {
@@ -578,6 +584,7 @@ internal sealed class Machine
             Seq seq => HandleSeq(seq, node, frame),
             If ifEffect => HandleIf(ifEffect, node, frame),
             Let let => HandleLet(let, frame),
+            Settle => HandleSettle(frame),
             May may => HandleMay(may, node, frame),
             ChooseEntity or ChooseCounter or ChooseNumber => HandleChoice(node, frame),
             ChooseBranch chooseBranch => HandleChooseBranch(chooseBranch, node, frame),
@@ -682,6 +689,31 @@ internal sealed class Machine
         }
 
         throw new InvalidOperationException("A let has no value field.");
+    }
+
+    /// <summary>settle: resolve the queued triggers now, each as its own root in queue order (and any
+    /// they queue in turn), then continue. It is the one op that pushes a root rather than a child:
+    /// while triggers remain it pushes the next above itself and stays, and is Done when the queue is
+    /// empty. Triggers resolved here count toward MaxTriggersPerAction.
+    /// docs/engine-design/03-op-reference.md, settle; 06-core-loop.md, "Frame protocol".</summary>
+    private Step HandleSettle(Frame frame)
+    {
+        if (_state.Triggers.IsEmpty)
+        {
+            return new Done(frame);
+        }
+
+        _triggersRun++;
+        if (_triggersRun > _game.Limits.MaxTriggersPerAction)
+        {
+            _fault = new Fault(FaultCode.TriggerLimit, $"An action queued more than {_game.Limits.MaxTriggersPerAction} triggers.", null);
+            return new Done(frame);                    // Run sees _fault next and drops the working state
+        }
+
+        var trigger = _state.Triggers[0];
+        _state = _state with { Triggers = _state.Triggers.RemoveAt(0) };
+        var child = new Frame(trigger.Node, 0, RootKind.Trigger, trigger.Controller, trigger.Source, EventVars(trigger.Event), ImmutableList<string>.Empty, false);
+        return new Push(frame, child);                 // settle stays on the stack; the trigger runs as a root above it
     }
 
     /// <summary>The pick loop shared by chooseEntity, chooseCounter and chooseNumber: auto-picks
@@ -2112,10 +2144,117 @@ internal sealed class Machine
     {
         var e = new GameEvent(name, fields, SeenBy(name, fields));
         _events.Add(e);
+        MatchTriggers(name, e);
+    }
 
-        // Trigger matching happens here, against the state right after the change
-        // (docs/engine-design/06-core-loop.md, "Emit and trigger matching"). Slice 7 adds it;
-        // slice-3 fixtures declare no triggers, so no event has a candidate.
+    /// <summary>Matches an event against every live trigger, against the state as it is right after
+    /// the change, queuing a <see cref="PendingTrigger"/> per match in candidate order. The queue is
+    /// FIFO, so matches from one event sit together and before a later event's.
+    /// docs/engine-design/06-core-loop.md, "Emit and trigger matching".</summary>
+    private void MatchTriggers(string name, GameEvent e)
+    {
+        var hasRules = _game.RuleTriggers.TryGetValue(name, out var rules);
+        var hasEntities = _game.EntityTriggers.TryGetValue(name, out var byDef);
+        if (!hasRules && !hasEntities)
+        {
+            return;                                    // the common case: nothing listens on this event
+        }
+
+        var evaluator = new Evaluator(_game, _state);
+        var eventVars = EventVars(e);
+
+        // 1. Game rules, in definition order (Source and Controller null).
+        if (hasRules)
+        {
+            foreach (var reference in rules)
+            {
+                var rule = _game.Def.Rules[reference.AbilityIndex];
+                var env = new EvalEnv(null, null, null, eventVars);
+                if (evaluator.MatchesEventFilter(env, rule.Where, e) && (rule.If is null || evaluator.Holds(env, rule.If)))
+                {
+                    _state = _state with { Triggers = _state.Triggers.Add(new PendingTrigger(null, null, reference.Node, e)) };
+                }
+            }
+        }
+
+        // 2 & 3. Entities in active zones: shared zones, then each seat's own zones from Flow.Active.
+        if (byDef is not null)
+        {
+            foreach (var (entityId, controller) in CandidateEntities())
+            {
+                if (!_state.Entities.TryGetValue(entityId, out var instance) || !byDef.TryGetValue(instance.Def, out var refs))
+                {
+                    continue;
+                }
+
+                foreach (var reference in refs)
+                {
+                    var trigger = (TriggerAbility)_game.Entities[instance.Def].Abilities[reference.AbilityIndex];
+                    var env = new EvalEnv(controller, entityId, null, eventVars);
+                    if (evaluator.MatchesEventFilter(env, trigger.Where, e) && (trigger.If is null || evaluator.Holds(env, trigger.If)))
+                    {
+                        _state = _state with { Triggers = _state.Triggers.Add(new PendingTrigger(entityId, controller, reference.Node, e)) };
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Entities in active zones, in candidate order: each shared active zone in definition
+    /// order (controller null), then each seat starting at <c>Flow.Active</c> in seat order, each of
+    /// that seat's active per-player zones in definition order (controller the seat). Entities within a
+    /// zone are in zone order. docs/engine-design/06-core-loop.md, "Candidates".</summary>
+    private IEnumerable<(EntityId Entity, PlayerId? Controller)> CandidateEntities()
+    {
+        foreach (var zoneDef in _game.Def.Zones)
+        {
+            if (zoneDef is { Active: true, Per: ZoneOwnership.Shared })
+            {
+                foreach (var entity in ZoneContents(new ZoneId(zoneDef.Id)))
+                {
+                    yield return (entity, null);
+                }
+            }
+        }
+
+        foreach (var seat in SeatsFromActive())
+        {
+            foreach (var zoneDef in _game.Def.Zones)
+            {
+                if (zoneDef is { Active: true, Per: ZoneOwnership.Player })
+                {
+                    foreach (var entity in ZoneContents(new ZoneId($"{zoneDef.Id}:{seat.Value}")))
+                    {
+                        yield return (entity, seat);
+                    }
+                }
+            }
+        }
+    }
+
+    private IEnumerable<EntityId> ZoneContents(ZoneId zone)
+    {
+        foreach (var slot in ZoneList(zone))
+        {
+            if (slot is { } id)
+            {
+                yield return id;
+            }
+        }
+    }
+
+    private IEnumerable<PlayerId> SeatsFromActive()
+    {
+        var start = _state.Flow.Active is { } active ? _game.Seats.IndexOf(active) : 0;
+        if (start < 0)
+        {
+            start = 0;
+        }
+
+        for (var k = 0; k < _game.Seats.Length; k++)
+        {
+            yield return _game.Seats[(start + k) % _game.Seats.Length];
+        }
     }
 
     private ImmutableArray<PlayerId> SeenBy(string name, ImmutableSortedDictionary<string, Value> fields)

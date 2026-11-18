@@ -14,6 +14,12 @@ internal sealed record Node(
     ImmutableArray<int> Children,
     bool FoldsIntoChoice);
 
+/// <summary>A trigger ability that listens on some event: a game rule (<c>DefId</c> null, index into
+/// <c>def.Rules</c>) or an entity-definition trigger (<c>DefId</c> the definition id, index into that
+/// definition's abilities). <c>Node</c> is its effect's node id. docs/engine-design/06-core-loop.md,
+/// "Emit and trigger matching".</summary>
+internal sealed record TriggerRef(string? DefId, int AbilityIndex, int Node);
+
 /// <summary>The definition compiled for play: the merged entity table, the node table and the
 /// lookups the machine needs. Built once by <see cref="GameLoader.Compile"/> and shared by every
 /// <see cref="Machine"/> and legality query. docs/engine-design/06-core-loop.md, "The machine".</summary>
@@ -35,6 +41,8 @@ internal sealed class CompiledGame
     public required ImmutableSortedDictionary<string, int> AbilityNode { get; init; }      // "<defId>/<abilityName>" -> node id
     public required ImmutableSortedDictionary<string, int> ModifierOnUseNode { get; init; }   // "<defId>/<modifierId>" -> onUse node id
     public required ImmutableSortedDictionary<string, int> ProcedureNode { get; init; }    // procedure name -> node id
+    public required ImmutableSortedDictionary<string, ImmutableArray<TriggerRef>> RuleTriggers { get; init; }   // event -> game rules on it, in definition order
+    public required ImmutableSortedDictionary<string, ImmutableSortedDictionary<string, ImmutableArray<TriggerRef>>> EntityTriggers { get; init; }   // event -> defId -> triggers on it, in ability order
     public required ImmutableArray<ImmutableArray<int>> PhaseEnterNodes { get; init; }
     public required ImmutableArray<ImmutableArray<int>> PhaseExitNodes { get; init; }
     public required ImmutableArray<int> SetupStepNodes { get; init; }
@@ -65,6 +73,8 @@ internal static class GameLoader
         var abilityNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var modifierOnUse = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var procedureNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
+        var ruleTriggers = new List<(string On, TriggerRef Ref)>();
+        var entityTriggers = new List<(string On, TriggerRef Ref)>();
 
         int Number(Effect effect, string path)
         {
@@ -131,7 +141,7 @@ internal static class GameLoader
                         abilityNode[$"{id}/{named.Name}"] = Number(named.Effect, $"{abilityPath}/effect");
                         break;
                     case TriggerAbility trigger:
-                        Number(trigger.Effect, $"{abilityPath}/effect");
+                        entityTriggers.Add((trigger.On, new TriggerRef(id, j, Number(trigger.Effect, $"{abilityPath}/effect"))));
                         break;
                     case ActionAbility action:
                         Number(action.Action.Effect, $"{abilityPath}/action/effect");
@@ -146,7 +156,7 @@ internal static class GameLoader
         // 3. rules, in array order.
         for (var i = 0; i < def.Rules.Length; i++)
         {
-            Number(def.Rules[i].Effect, $"rules/{i}/effect");
+            ruleTriggers.Add((def.Rules[i].On, new TriggerRef(null, i, Number(def.Rules[i].Effect, $"rules/{i}/effect"))));
         }
 
         // 4. procedures, in name order (sorted dictionary).
@@ -217,6 +227,26 @@ internal static class GameLoader
             zonesById[zone.Id] = zone;
         }
 
+        // Trigger index: event -> rules (definition order), and event -> defId -> triggers (ability
+        // order). docs/engine-design/06-core-loop.md, "Candidates".
+        var ruleTriggerMap = ImmutableSortedDictionary.CreateBuilder<string, ImmutableArray<TriggerRef>>(StringComparer.Ordinal);
+        foreach (var byEvent in ruleTriggers.GroupBy(x => x.On, StringComparer.Ordinal))
+        {
+            ruleTriggerMap[byEvent.Key] = byEvent.Select(x => x.Ref).ToImmutableArray();
+        }
+
+        var entityTriggerMap = ImmutableSortedDictionary.CreateBuilder<string, ImmutableSortedDictionary<string, ImmutableArray<TriggerRef>>>(StringComparer.Ordinal);
+        foreach (var byEvent in entityTriggers.GroupBy(x => x.On, StringComparer.Ordinal))
+        {
+            var byDef = ImmutableSortedDictionary.CreateBuilder<string, ImmutableArray<TriggerRef>>(StringComparer.Ordinal);
+            foreach (var group in byEvent.GroupBy(x => x.Ref.DefId!, StringComparer.Ordinal))
+            {
+                byDef[group.Key] = group.Select(x => x.Ref).ToImmutableArray();
+            }
+
+            entityTriggerMap[byEvent.Key] = byDef.ToImmutable();
+        }
+
         return new CompiledGame
         {
             Def = def,
@@ -232,6 +262,8 @@ internal static class GameLoader
             AbilityNode = abilityNode.ToImmutable(),
             ModifierOnUseNode = modifierOnUse.ToImmutable(),
             ProcedureNode = procedureNode.ToImmutable(),
+            RuleTriggers = ruleTriggerMap.ToImmutable(),
+            EntityTriggers = entityTriggerMap.ToImmutable(),
             PhaseEnterNodes = phaseEnter.ToImmutable(),
             PhaseExitNodes = phaseExit.ToImmutable(),
             SetupStepNodes = setupNodes.ToImmutable(),

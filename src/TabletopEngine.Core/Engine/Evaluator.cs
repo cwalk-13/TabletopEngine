@@ -83,6 +83,73 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         return solver.BuildFromCanPay(env, canPay) is { } ctx && solver.CanPay(ctx);
     }
 
+    // ---- Event-filter matching -----------------------------------------------------------
+
+    /// <summary>Whether an event matches a trigger's <c>where</c> filter: every listed field must be
+    /// present and match. A null filter matches. docs/engine-design/06-core-loop.md, "Matches".</summary>
+    public bool MatchesEventFilter(EvalEnv env, EventFilter? where, GameEvent e)
+    {
+        if (where is null)
+        {
+            return true;
+        }
+
+        foreach (var (field, match) in where.Fields)
+        {
+            if (!e.Fields.TryGetValue(field, out var value) || !MatchesField(env, match, value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>One field of an event against one <see cref="FieldMatch"/>, dispatched on whichever
+    /// typed slot the match carries (exactly one is set, fixed by the field's declared type).</summary>
+    private bool MatchesField(EvalEnv env, FieldMatch match, Value value)
+    {
+        if (match.Player is { } player)
+        {
+            return value.Text is { } text && ResolvePlayer(env, player) is { } seat && seat.Value == text;
+        }
+
+        if (match.Entity is { } entity)
+        {
+            var ids = ResolveTargetOrRef(env, entity);
+            return value.Entities.Length > 0 && value.Entities.All(ids.Contains);   // the event's entity passes the selector/reference
+        }
+
+        if (match.Zone is { } zone)
+        {
+            return value.Text is { } text && ResolveZone(env, zone) is { } resolved && resolved.Value == text;
+        }
+
+        if (match.Number is { } number)
+        {
+            return value.Kind == ValueKind.Number && Compare(number.Op, value.Number, Eval(env, number.Value));
+        }
+
+        if (match.Text is { } matchText)
+        {
+            return value.Text == matchText;
+        }
+
+        return true;   // an empty FieldMatch matches any present value
+    }
+
+    /// <summary>Resolves a Target that may be a bare entity reference (<c>$this</c>, <c>$event.x</c>…)
+    /// rather than a bound entity-list variable, so a filter can test equality with a reference.</summary>
+    private ImmutableArray<EntityId> ResolveTargetOrRef(EvalEnv env, Target target)
+    {
+        if (target.Var is { } variable && !env.Vars.ContainsKey(StripSigil(variable)))
+        {
+            return ResolveEntity(env, new EntityRef(variable, null, null)) is { } id ? [id] : ImmutableArray<EntityId>.Empty;
+        }
+
+        return ResolveTarget(env, target);
+    }
+
     private int Arith(EvalEnv env, ArithExpr ar)
     {
         var args = ar.Args;
