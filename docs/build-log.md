@@ -464,3 +464,39 @@ them.
   rule/def listens on are skipped entirely). A reverse "active zones a trigger-bearing def occupies"
   index could speed the Everdell fuzz (slice 11) if the linear scan shows up; not needed for the
   fixtures.
+
+## Spatial extension — Layer 1 (`spread`), landed out-of-band (2026-11-18)
+
+Not a numbered slice — a design-doc-driven addition (`docs/engine-design/09-spatial-extension.md`),
+landed on `engine/slices-6-9` as commit `02cf4e8` after three isolated spikes proved the extension
+*additive* (existing semantics untouched; every pre-existing test stayed green).
+
+### Public surface
+
+A new selector source `spread`: `{ "spread": { "seed": <target>, "via": "<table>", "enter": <cond>?,
+"land": <cond>?, "maxSteps": <expr>? } }`. Walks a `tables`-defined adjacency (row `s` = the neighbour
+slots of the cell at slot `s` — the same shape `slotIn` reads) from `seed`, including a node in the
+result when `land` holds and expanding through it when `enter` holds, bounded by `maxSteps` (absent =
+closure to a fixpoint; `1` = immediate neighbours). Predicates see the candidate as `$it`. It resolves
+through `Evaluator.ResolveSelector`, so it composes with every other selector key and feeds
+`chooseEntity` / Options / `LegalActions` / scoring unchanged.
+
+### Decisions
+
+- `spread` is a selector **source** (not a filter), reusing the existing `tables` mechanism rather than
+  a new relation structure — so **zero change** to `Legal.cs` / `Choices.cs` / the pick-loop.
+- Returns a **set** (the selector result); `count` / `countDistinct` / size→points reductions live in
+  the surrounding expression. Membership uses `List` + `Contains` and `ImmutableSortedDictionary`
+  (`HashSet`/`Dictionary` are banned for determinism).
+
+### Known gaps / for later
+
+- **Distance/path `spread`** (returns reached-depth, for Harmonies *Side A* river length) — deferred;
+  *Side B* islands work now via component-count.
+- **Topology→relation compiler** (coords + `square4`/`hex6`/custom → edges) — deferred; adjacency is
+  hand-authored `tables` rows today.
+- **`wouldHold` (Layer 2 look-ahead / check)** — proven on branch `spike/wouldhold` but NOT landed;
+  reserved (09 §8). It breaches the "legality never builds a trial state" invariant, so it is a
+  deliberate build gated on chess/Go.
+- Tests: `SpreadSelectorTests` (adjacency closure + `enter`/`land` region) and a `SpreadSpec` JSON
+  round-trip in `VocabularyRoundTripTests`. 188 green.
