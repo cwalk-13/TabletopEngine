@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "barn": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "berry" } } ] },
+
+    "carnival": { "extends": ["construction", "production"], "props": { "points": 0 },
+      "cost": { "counters": { "twig": 3, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "bind": "g",
+            "from": { "zone": "meadow", "where": { "color": "green" }, "has": "production" } },
+          { "op": "invoke", "target": "$g", "ability": "production" } ] } } } ] },
+
+    "fairgrounds": { "extends": ["construction", "production"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 2, "resin": 1, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "seq", "steps": [
+          { "op": "call", "procedure": "draw", "args": { "n": 1 } },
+          { "op": "gain", "counter": "berry" } ] } } ] },
+
+    "ferry": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 3, "resin": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "seq", "steps": [
+          { "op": "call", "procedure": "drawMeadow" },
+          { "op": "gain", "counter": "pebble" } ] } } ] },
+
+    "generalStore": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } } ] },
+
+    "harbor": { "extends": ["construction", "production"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 2, "resin": 2, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "seq", "steps": [
+          { "op": "chooseCounter", "from": "resource", "min": 2, "max": 2, "distinct": true, "bind": "r" },
+          { "op": "gain", "bag": "$r" } ] } } ] },
+
+    "mine": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "pebble" } } ] },
+
+    "resinRefinery": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "resin" } } ] },
+
+    "scurrbleStadium": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 2, "resin": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "call", "procedure": "draw", "args": { "n": 2 } } } ] },
+
+    "storehouse": { "extends": ["construction", "production"], "props": { "points": 0 },
+      "cost": { "counters": { "twig": 1, "resin": 1, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "chooseBranch", "options": [
+          { "id": "stock", "effect": { "op": "seq", "steps": [
+              { "op": "chooseCounter", "from": "resource", "min": 2, "max": 2, "bind": "r" },
+              { "op": "gain", "to": "$this", "bag": "$r" } ] } },
+          { "id": "collect",
+            "require": { "gte": [ { "counterSum": "resource", "of": "$this" }, 1 ] },
+            "effect": { "op": "forEach", "over": { "counters": "resource" }, "bind": "c",
+                        "effect": { "op": "transfer", "from": "$this", "to": "$you", "counter": "$c" } } } ] } } ] },
+
+    "teaHouse": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 2, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "point", "amount": 2 } } ] },
+
+    "twigBarge": { "extends": ["construction", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "resin": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "twig", "amount": 2 } } ] },
+
+    "baker": { "extends": ["critter", "production"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseNumber", "min": 1, "max": { "min": [2, { "counter": "berry", "of": "$you" }] }, "bind": "n" },
+          { "op": "lose", "counter": "berry", "amount": { "var": "n" } },
+          { "op": "call", "procedure": "gainAny", "args": { "n": { "var": "n" } } },
+          { "op": "gain", "counter": "point", "amount": { "var": "n" } } ] } } } ] },
+
+    "bargeToad": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "seq", "steps": [
+          { "op": "chooseCounter", "from": ["twig", "resin"], "bind": "r" },
+          { "op": "gain", "bag": "$r" } ] } } ] },
+
+    "chipSweep": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "from": { "ref": "myGreen", "not": "$this" }, "bind": "g" },
+          { "op": "invoke", "target": "$g", "ability": "production" } ] } } } ] },
+
+    "doctor": { "extends": ["critter", "production"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseNumber", "min": 1, "max": { "min": [2, { "counter": "berry", "of": "$you" }] }, "bind": "n" },
+          { "op": "lose", "counter": "berry", "amount": { "var": "n" } },
+          { "op": "gain", "counter": "point", "amount": { "mul": [2, { "var": "n" }] } } ] } } } ] },
+
+    "farmer": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } } ] },
+
+    "miller": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "gain", "counter": "berry" } } ] },
+
+    "minerMole": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "bind": "g",
+            "from": { "zone": "hand:$you", "where": { "color": "green" }, "has": "production" } },
+          { "op": "reveal", "what": "$g" },
+          { "op": "invoke", "target": "$g", "ability": "production" } ] } } } ] },
+
+    "monk": { "extends": ["critter", "production"], "props": { "points": 0 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseCounter", "from": "resource", "min": 1, "max": 3, "distinct": true,
+            "heldBy": "$you", "bind": "paid" },
+          { "op": "lose", "bag": "$paid" },
+          { "op": "gain", "counter": "point", "amount": { "mul": [2, { "count": "$paid" }] } } ] } } } ] },
+
+    "peddler": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseCounter", "from": "resource", "heldBy": "$you", "bind": "paid" },
+          { "op": "lose", "bag": "$paid" },
+          { "op": "call", "procedure": "gainAny", "args": { "n": 2 } } ] } } } ] },
+
+    "spelunker": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "from": { "zone": "hand:$you" }, "bind": "c" },
+          { "op": "move", "what": "$c", "to": "discard" },
+          { "op": "call", "procedure": "draw", "args": { "n": 1 } },
+          { "op": "gain", "counter": "point" } ] } } } ] },
+
+    "townCrier": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 1 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "call", "procedure": "draw", "args": { "n": 1 } } } ] },
+
+    "woodcarver": { "extends": ["critter", "production"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "production",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseNumber", "min": 1, "max": { "min": [2, { "counter": "twig", "of": "$you" }] }, "bind": "n" },
+          { "op": "lose", "counter": "twig", "amount": { "var": "n" } },
+          { "op": "call", "procedure": "gainAny", "args": { "n": { "var": "n" } } },
+          { "op": "gain", "counter": "point", "amount": { "var": "n" } } ] } } } ] }
+  }
+}
