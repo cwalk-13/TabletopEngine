@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "airBalloon": { "extends": ["construction", "traveler"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 1, "resin": 2 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "bind": "d",
+            "from": { "zone": ["meadow", "city:*"], "where": { "color": "red" }, "has": "visit" } },
+          { "op": "invoke", "target": "$d", "ability": "visit" } ] } } } ] },
+
+    "greenhouse": { "extends": ["construction", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "call", "procedure": "activateGreen", "args": { "from": { "ref": "myGreen" }, "max": 2 } } } ] },
+
+    "hotel": { "extends": ["construction", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "min": 0, "max": 5, "bind": "shown",
+            "from": { "zone": "hand:$you", "where": { "type": "critter" } } },
+          { "op": "reveal", "what": "$shown" },
+          { "op": "repeat", "times": { "count": "$shown" }, "effect": { "op": "chooseBranch", "options": [
+              { "id": "resource", "effect": { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } },
+              { "id": "point",    "effect": { "op": "gain", "counter": "point" } } ] } } ] } } ] },
+
+    "monastery": { "extends": ["construction", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "repeat", "max": 2, "effect": { "op": "seq", "steps": [
+          { "op": "chooseCounter", "from": "resource", "heldBy": "$you", "bind": "paid" },
+          { "op": "chooseEntity", "from": { "zone": "hand:$you" }, "bind": "c" },
+          { "op": "lose", "bag": "$paid" },
+          { "op": "move", "what": "$c", "to": "discard" },
+          { "op": "gain", "counter": "point", "amount": 3 } ] } } } ] },
+
+    "pirateShip": { "extends": ["construction", "traveler"], "props": { "points": -1 },
+      "cost": { "giveUp": [ { "from": { "zone": "hand:$you" }, "to": "discard" } ] },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "bind": "s",
+            "from": { "ref": "visitable", "where": { "area": { "not": "event" } },
+                      "hosting": { "kind": "worker", "owner": "$opponent" } } },
+          { "op": "invoke", "target": "$s", "ability": "visit" } ] } } } ] },
+
+    "road": { "extends": ["construction", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "seq", "steps": [
+          { "op": "call", "procedure": "draw", "args": { "n": 2 } },
+          { "op": "gain", "counter": "occupiedToken" } ] } } ] },
+
+    "wall": { "extends": ["construction", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 1, "resin": 1, "pebble": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "gain", "counter": "point",
+          "amount": { "min": [5, { "count": { "zone": "city:$you", "where": { "type": "construction" } } }] } } } ] },
+
+    "fool": { "extends": ["critter", "traveler"], "props": { "points": -1 },
+      "cost": { "giveUp": [ { "from": { "zone": "hand:$you" }, "to": "discard" } ] },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "from": { "zone": "city:$you", "counter": { "occupied": { "gte": 1 } } }, "bind": "c" },
+          { "op": "lose", "from": "$c", "counter": "occupied" },
+          { "op": "gain", "counter": "occupiedToken" } ] } } } ] },
+
+    "hiredHoof": { "extends": ["critter", "traveler"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "chooseBranch", "min": 0, "max": 3, "options": [
+          { "id": "twig",   "effect": { "op": "gain", "counter": "twig" } },
+          { "id": "resin",  "effect": { "op": "gain", "counter": "resin" } },
+          { "id": "pebble", "effect": { "op": "gain", "counter": "pebble" } },
+          { "id": "berry",  "effect": { "op": "gain", "counter": "berry" } },
+          { "id": "deck",   "effect": { "op": "call", "procedure": "draw", "args": { "n": 1 } } },
+          { "id": "meadow", "effect": { "op": "call", "procedure": "drawMeadow" } },
+          { "id": "point",  "effect": { "op": "gain", "counter": "point" } } ] } } ] },
+
+    "juggler": { "extends": ["critter", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "bind": "t",
+            "from": { "zone": "eventRow", "if": { "holds": "requirement", "of": "$it" } } },
+          { "op": "move", "what": "$t", "to": "achieved:$you" },
+          { "op": "emit", "event": "eventAchieved", "with": { "player": "$you", "tile": "$t" } } ] } } } ] },
+
+    "messenger": { "extends": ["critter", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "gain", "counter": "point",
+          "amount": { "min": [5, { "count": { "zone": "city:$you", "where": { "type": "critter" } } }] } } } ] },
+
+    "postalPigeon": { "extends": ["critter", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 3 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "seq", "steps": [
+          { "op": "move", "what": { "zone": "deck", "top": 2 }, "to": "drawn:$you" },
+          { "op": "may", "effect": { "op": "call", "procedure": "playCard",
+              "args": { "from": { "zone": "drawn:$you" }, "less": 2 } } },
+          { "op": "move", "what": { "zone": "drawn:$you" }, "to": "discard" } ] } } ] },
+
+    "ranger": { "extends": ["critter", "traveler"], "props": { "points": 1 },
+      "cost": { "counters": { "berry": 2 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "from": { "zone": "placed", "kind": "worker", "owner": "$you" }, "bind": "w" },
+          { "op": "chooseEntity", "from": { "ref": "visitable", "not": { "hostOf": "$w" } }, "bind": "s" },
+          { "op": "attach", "what": "$w", "to": "$s", "zone": "placed" },
+          { "op": "invoke", "target": "$s", "ability": "visit" } ] } } } ] },
+
+    "wanderer": { "extends": ["critter", "traveler"], "props": { "points": 0 },
+      "cost": { "counters": { "berry": 1 } },
+      "abilities": [ { "type": "named", "name": "onPlay",
+        "effect": { "op": "seq", "steps": [
+          { "op": "chooseEntity", "min": 0, "max": 5, "bind": "shown",
+            "from": { "zone": "hand:$you", "where": { "type": "construction" } } },
+          { "op": "reveal", "what": "$shown" },
+          { "op": "repeat", "times": { "count": "$shown" }, "effect": { "op": "chooseBranch", "options": [
+              { "id": "resource", "effect": { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } },
+              { "id": "point",    "effect": { "op": "gain", "counter": "point" } } ] } } ] } } ] }
+  }
+}
