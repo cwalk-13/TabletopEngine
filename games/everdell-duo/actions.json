@@ -1,0 +1,49 @@
+{
+  "actions": [
+    { "id": "placeWorker", "slot": "main",
+      "params": { "space": { "ref": "visitable" } },
+      "require": { "all": [
+        { "lt": [ { "counter": "sun", "of": "game" }, 6 ] },
+        { "exists": { "zone": "workers:$you" } },
+        { "not": { "exists": { "kind": "worker", "hostedBy": "$space" } } } ] },
+      "effect": { "op": "call", "procedure": "placeOn", "args": { "space": "$space" } } },
+
+    { "id": "playCard", "slot": "main",
+      "params": { "card": { "ref": "playable" } },
+      "require": { "all": [ { "lt": [ { "counter": "moon", "of": "game" }, 6 ] }, { "canPay": "$card" } ] },
+      "effect": { "op": "seq", "steps": [
+        { "op": "call", "procedure": "playCard", "args": { "from": "$card" } },
+        { "op": "gain", "to": "game", "counter": "moon" } ] } },
+
+    { "id": "drawCard", "slot": "main",
+      "require": { "all": [
+        { "exists": { "zone": "deck" } },
+        { "lt": [ { "min": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 6 ] } ] },
+      "effect": { "op": "seq", "steps": [
+        { "op": "call", "procedure": "draw", "args": { "n": 1 } },
+        { "op": "call", "procedure": "advanceEither" } ] } },
+
+    { "id": "takeCard", "slot": "main",
+      "params": { "card": { "zone": "meadow" } },
+      "require": { "lt": [ { "min": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 6 ] },
+      "effect": { "op": "seq", "steps": [
+        { "op": "move", "what": "$card", "to": "hand:$you" },
+        { "op": "refill", "zone": "meadow", "from": "deck" },
+        { "op": "call", "procedure": "advanceEither" } ] } },
+
+    { "id": "discardForResource", "slot": "free",
+      "require": { "gte": [ { "count": { "zone": "hand:$you" } }, 2 ] },
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseEntity", "from": { "zone": "hand:$you" }, "min": 2, "max": 2, "bind": "cards" },
+        { "op": "chooseCounter", "from": "resource", "bind": "r" },
+        { "op": "move", "what": "$cards", "to": "discard" },
+        { "op": "gain", "bag": "$r" } ] } }
+  ],
+
+  "rules": [
+    { "on": "workerPlaced",
+      "where": { "space": { "kind": "card" } },
+      "if": { "not": { "samePlayer": [ "$event.player", { "zoneOwnerOf": "$event.space" } ] } },
+      "effect": { "op": "gain", "to": { "player": { "zoneOwnerOf": "$event.space" } }, "counter": "point" } }
+  ]
+}

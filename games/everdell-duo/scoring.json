@@ -1,0 +1,32 @@
+{
+  "scoring": {
+    "lines": [
+      { "id": "cards",      "value": { "sum": { "zone": "city:$you" }, "each": { "prop": "points", "of": "$it" } } },
+      { "id": "prosperity", "value": { "sum": { "zone": "city:$you" }, "each": { "value": "bonus", "of": "$it" } } },
+      { "id": "tokens",     "value": { "add": [
+          { "counter": "point", "of": "$you" },
+          { "sum": { "zone": "city:$you" }, "each": { "counter": "point", "of": "$it" } } ] } },
+      { "id": "events",     "value": { "sum": { "zone": "achieved:$you" }, "each": { "prop": "points", "of": "$it" } } }
+    ],
+    "tiebreakers": [
+      { "count": { "zone": "achieved:$you" } },
+      { "counterSum": "resource", "of": "$you" },
+      { "count": { "zone": "city:$you" } },
+      { "count": { "zone": "hand:$you" } }
+    ]
+  },
+
+  "checks": {
+    "expect": [
+      { "id": "deckSize",      "value": { "count": { "zone": "deck" } }, "equals": 80 },
+      { "id": "greenCards",    "value": { "count": { "zone": "deck", "where": { "color": "green" } } }, "equals": 24 },
+      { "id": "constructions", "value": { "count": { "zone": "deck", "where": { "type": "construction" } } }, "equals": 40 },
+      { "id": "riverTiles",    "value": { "count": { "zone": "riverStack" } }, "equals": 20 },
+      { "id": "eventTiles",    "value": { "count": { "kind": "eventTile" } }, "equals": 32 }
+    ],
+    "invariants": [
+      { "id": "cardsConserved", "holds": { "eq": [ { "count": { "kind": "card" } }, 80 ] } },
+      { "id": "workersConserved", "holds": { "eq": [ { "count": { "kind": "worker" } }, 6 ] } }
+    ]
+  }
+}

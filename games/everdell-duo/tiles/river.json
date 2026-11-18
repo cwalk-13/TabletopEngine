@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "riverCityGreen": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "call", "procedure": "activateGreen", "args": { "from": { "ref": "myGreen" }, "max": 2 } } } ] },
+
+    "riverMeadowGreen": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "call", "procedure": "activateGreen", "args": {
+        "from": { "zone": "meadow", "where": { "color": "green" }, "has": "production" }, "max": 2 } } } ] },
+
+    "riverAnyWorker": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "may", "effect": { "op": "seq", "steps": [
+        { "op": "chooseEntity", "from": { "ref": "visitable", "hosting": { "kind": "worker" } }, "bind": "s" },
+        { "op": "invoke", "target": "$s", "ability": "visit" } ] } } } ] },
+
+    "riverTwoFarms": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseEntity", "from": { "zone": "hand:$you" }, "bind": "c" },
+        { "op": "move", "what": "$c", "to": "discard" },
+        { "op": "forEach", "over": { "zone": "board", "where": { "area": "farm" } },
+          "order": "chooser", "min": 0, "max": 2, "bind": "f",
+          "effect": { "op": "invoke", "target": "$f", "ability": "visit" } } ] } } ] },
+
+    "riverDrawThenPlay": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "call", "procedure": "draw", "args": { "n": 1 } },
+        { "op": "may", "effect": { "op": "call", "procedure": "playCard",
+            "args": { "from": { "ref": "playable" }, "less": 1 } } } ] } } ] },
+
+    "riverMeadowThenPlay": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "call", "procedure": "takeMeadow" },
+        { "op": "may", "effect": { "op": "call", "procedure": "playCard",
+            "args": { "from": { "ref": "playable" }, "less": 1 } } },
+        { "op": "refill", "zone": "meadow", "from": "deck" } ] } } ] },
+
+    "riverPlay": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "may", "effect": { "op": "call", "procedure": "playCard",
+          "args": { "from": { "ref": "playable" }, "less": 2 } } } } ] },
+
+    "riverTrade": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseCounter", "from": "resource", "heldBy": "$you", "bind": "paid" },
+        { "op": "lose", "bag": "$paid" },
+        { "op": "call", "procedure": "gainAny", "args": { "n": 3 } } ] } } ] },
+
+    "riverBerry3": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "gain", "counter": "berry", "amount": 3 } } ] },
+
+    "riverTwig2Resin1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 2 },
+        { "op": "gain", "counter": "resin", "amount": 1 } ] } } ] },
+
+    "riverPebble2": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "gain", "counter": "pebble", "amount": 2 } } ] },
+
+    "riverPebble1Resin1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "pebble", "amount": 1 },
+        { "op": "gain", "counter": "resin", "amount": 1 } ] } } ] },
+
+    "riverTwig1Resin1Berry1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 1 },
+        { "op": "gain", "counter": "resin", "amount": 1 },
+        { "op": "gain", "counter": "berry", "amount": 1 } ] } } ] },
+
+    "riverAny2": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "call", "procedure": "gainAny", "args": { "n": 2 } } } ] },
+
+    "riverTwig2Berry2": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 2 },
+        { "op": "gain", "counter": "berry", "amount": 2 } ] } } ] },
+
+    "riverResin2Berry1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "resin", "amount": 2 },
+        { "op": "gain", "counter": "berry", "amount": 1 } ] } } ] },
+
+    "riverTwig1Any1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 1 },
+        { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } ] } } ] },
+
+    "riverTwig1Resin2": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 1 },
+        { "op": "gain", "counter": "resin", "amount": 2 } ] } } ] },
+
+    "riverResin1Berry2": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "resin", "amount": 1 },
+        { "op": "gain", "counter": "berry", "amount": 2 } ] } } ] },
+
+    "riverTwig2Pebble1": { "kind": "riverTile", "abilities": [ { "type": "named", "name": "visit",
+      "effect": { "op": "seq", "steps": [
+        { "op": "gain", "counter": "twig", "amount": 2 },
+        { "op": "gain", "counter": "pebble", "amount": 1 } ] } } ] }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "events": {
+    "cardPlayed":    { "fields": { "player": "player", "card": "entity", "from": "zone" } },
+    "workerPlaced":  { "fields": { "player": "player", "space": "entity" } },
+    "eventAchieved": { "fields": { "player": "player", "tile": "entity" } }
+  }
+}

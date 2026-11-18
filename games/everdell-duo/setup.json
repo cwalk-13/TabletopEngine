@@ -1,0 +1,34 @@
+{
+  "setup": {
+    "components": [
+      { "kind": "space",     "zone": "board" },
+      { "def": "worker",     "zone": "workers", "count": 3, "perSeat": true },
+      { "kind": "card",      "zone": "deck" },
+      { "kind": "riverTile", "zone": "riverStack" },
+      { "kind": "eventTile", "where": { "set": "A" }, "zone": "eventsA" },
+      { "kind": "eventTile", "where": { "set": "B" }, "zone": "eventsB" },
+      { "kind": "eventTile", "where": { "set": "C" }, "zone": "eventsC" },
+      { "kind": "eventTile", "where": { "set": "D" }, "zone": "eventsD" },
+      { "kind": "eventTile", "where": { "set": "E" }, "zone": "eventsE" },
+      { "def": "faire",      "zone": "eventPool" },
+      { "def": "journey",    "zone": "journey" }
+    ],
+
+    "steps": [
+      { "op": "shuffle", "zone": "deck" },
+      { "op": "refill", "zone": "meadow", "from": "deck" },
+      { "op": "shuffle", "zone": "riverStack" },
+      { "op": "call", "procedure": "refreshRiver" },
+      { "op": "call", "procedure": "dealEvent", "args": { "set": "eventsA" } },
+      { "op": "call", "procedure": "dealEvent", "args": { "set": "eventsB" } },
+      { "op": "call", "procedure": "dealEvent", "args": { "set": "eventsC" } },
+      { "op": "call", "procedure": "dealEvent", "args": { "set": "eventsD" } },
+      { "op": "call", "procedure": "dealEvent", "args": { "set": "eventsE" } },
+      { "op": "shuffle", "zone": "eventPool" },
+      { "op": "forEach", "over": { "zone": "board", "where": { "area": "event" } }, "bind": "s",
+        "effect": { "op": "attach", "what": { "zone": "eventPool", "top": 1 }, "to": "$s", "zone": "eventRow" } },
+      { "op": "call", "procedure": "draw", "as": "hare", "args": { "n": 2 } },
+      { "op": "call", "procedure": "draw", "as": "tortoise", "args": { "n": 2 } }
+    ]
+  }
+}

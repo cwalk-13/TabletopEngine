@@ -1,0 +1,76 @@
+{
+  "procedures": {
+    "draw": { "params": [ { "name": "n", "kind": "number" } ],
+      "effect": { "op": "move", "what": { "zone": "deck", "top": { "var": "n" } }, "to": "hand:$you" } },
+
+    "takeMeadow": { "effect": { "op": "seq", "steps": [
+        { "op": "chooseEntity", "from": { "zone": "meadow" }, "bind": "c" },
+        { "op": "move", "what": "$c", "to": "hand:$you" } ] } },
+
+    "drawMeadow": { "effect": { "op": "seq", "steps": [
+        { "op": "call", "procedure": "takeMeadow" },
+        { "op": "refill", "zone": "meadow", "from": "deck" } ] } },
+
+    "gainAny": { "params": [ { "name": "n", "kind": "number" } ],
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseCounter", "from": "resource", "min": { "var": "n" }, "max": { "var": "n" }, "bind": "r" },
+        { "op": "gain", "bag": "$r" } ] } },
+
+    "playCard": { "params": [ { "name": "from", "kind": "entity" }, { "name": "less", "kind": "number", "optional": true } ],
+      "effect": { "op": "seq", "steps": [
+        { "op": "chooseEntity", "bind": "card",
+          "from": { "anyOf": ["$from"], "if": { "canPay": "$it", "discount": { "any": { "var": "less" } } } } },
+        { "op": "let", "bind": "src", "zone": { "zoneOf": "$card" } },
+        { "op": "pay", "for": "$card", "discount": { "any": { "var": "less" } } },
+        { "op": "move", "what": "$card", "to": "city:$you" },
+        { "op": "emit", "event": "cardPlayed", "with": { "player": "$you", "card": "$card", "from": "$src" } },
+        { "op": "invoke", "target": "$card", "ability": "onPlay" },
+        { "op": "refill", "zone": "meadow", "from": "deck" } ] } },
+
+    "placeOn": { "params": [ { "name": "space", "kind": "entity" } ],
+      "effect": { "op": "seq", "steps": [
+        { "op": "attach", "what": { "zone": "workers:$you", "top": 1 }, "to": "$space", "zone": "placed" },
+        { "op": "emit", "event": "workerPlaced", "with": { "player": "$you", "space": "$space" } },
+        { "op": "invoke", "target": "$space", "ability": "visit" },
+        { "op": "gain", "to": "game", "counter": "sun" } ] } },
+
+    "advanceEither": { "effect": { "op": "chooseBranch", "options": [
+        { "id": "sun",  "require": { "lt": [ { "counter": "sun",  "of": "game" }, 6 ] },
+          "effect": { "op": "gain", "to": "game", "counter": "sun" } },
+        { "id": "moon", "require": { "lt": [ { "counter": "moon", "of": "game" }, 6 ] },
+          "effect": { "op": "gain", "to": "game", "counter": "moon" } } ] } },
+
+    "activateGreen": { "params": [ { "name": "from", "kind": "entity" }, { "name": "max", "kind": "number" } ],
+      "effect": { "op": "forEach", "over": "$from", "order": "chooser", "min": 0, "max": { "var": "max" }, "bind": "g",
+                  "effect": { "op": "invoke", "target": "$g", "ability": "production" } } },
+
+    "seasonProduction": { "params": [ { "name": "seat", "kind": "player" } ],
+      "effect": { "op": "forEach", "order": "chooser", "who": "$seat", "bind": "g",
+                  "over": { "zone": "city:$seat", "where": { "color": "green" }, "has": "production" },
+                  "effect": { "op": "invoke", "target": "$g", "ability": "production", "as": "$seat" } } },
+
+    "refreshRiver": { "effect": { "op": "seq", "steps": [
+        { "op": "move", "what": { "zone": "riverRow" }, "to": "riverDiscard" },
+        { "op": "forEach", "over": { "zone": "board", "where": { "area": "river" } }, "bind": "s",
+          "effect": { "op": "attach", "what": { "zone": "riverStack", "top": 1 }, "to": "$s", "zone": "riverRow" } } ] } },
+
+    "seasonCleanup": { "effect": { "op": "seq", "steps": [
+        { "op": "forEach", "over": { "zone": "placed", "kind": "worker" }, "bind": "w",
+          "effect": { "op": "move", "what": "$w", "to": { "zone": "workers", "of": { "ownerOf": "$w" } } } },
+        { "op": "set", "of": "game", "counter": "sun",  "value": 0 },
+        { "op": "set", "of": "game", "counter": "moon", "value": 0 } ] } },
+
+    "dealEvent": { "params": [ { "name": "set", "kind": "zone" } ],
+      "effect": { "op": "seq", "steps": [
+        { "op": "shuffle", "zone": "$set" },
+        { "op": "move", "what": { "zone": "$set", "top": 1 }, "to": "eventPool" } ] } },
+
+    "awardJourney": { "effect": { "op": "seq", "steps": [
+        { "op": "let", "bind": "h", "number": { "count": { "zone": ["hand:hare", "city:hare"] } } },
+        { "op": "let", "bind": "t", "number": { "count": { "zone": ["hand:tortoise", "city:tortoise"] } } },
+        { "op": "if", "cond": { "gt": [ { "var": "h" }, { "var": "t" } ] },
+          "then": { "op": "move", "what": { "zone": "journey" }, "to": "achieved:hare" } },
+        { "op": "if", "cond": { "gt": [ { "var": "t" }, { "var": "h" } ] },
+          "then": { "op": "move", "what": { "zone": "journey" }, "to": "achieved:tortoise" } } ] } }
+  }
+}

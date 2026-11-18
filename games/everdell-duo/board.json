@@ -1,0 +1,39 @@
+{
+  "entities": {
+    "worker": { "kind": "worker" },
+
+    "farmTwigs": { "kind": "space", "props": { "area": "farm" }, "abilities": [
+      { "type": "named", "name": "visit", "effect": { "op": "gain", "counter": "twig", "amount": 3 } } ] },
+
+    "farmResinOrBerries": { "kind": "space", "props": { "area": "farm" }, "abilities": [
+      { "type": "named", "name": "visit", "effect": { "op": "chooseBranch", "options": [
+          { "id": "resin",   "effect": { "op": "gain", "counter": "resin", "amount": 2 } },
+          { "id": "berries", "effect": { "op": "gain", "counter": "berry", "amount": 2 } } ] } } ] },
+
+    "farmCardAndAny": { "kind": "space", "props": { "area": "farm" }, "abilities": [
+      { "type": "named", "name": "visit", "effect": { "op": "seq", "steps": [
+          { "op": "call", "procedure": "draw", "args": { "n": 1 } },
+          { "op": "call", "procedure": "gainAny", "args": { "n": 1 } } ] } } ] },
+
+    "farmMeadowAndToken": { "kind": "space", "props": { "area": "farm" }, "abilities": [
+      { "type": "named", "name": "visit", "effect": { "op": "seq", "steps": [
+          { "op": "call", "procedure": "drawMeadow" },
+          { "op": "gain", "counter": "occupiedToken" } ] } } ] },
+
+    "river1": { "extends": ["riverSpace"] },
+    "river2": { "extends": ["riverSpace"] },
+
+    "event1": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "gain", "counter": "twig" } } ] },
+    "event2": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "gain", "counter": "resin" } } ] },
+    "event3": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "gain", "counter": "pebble" } } ] },
+    "event4": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "gain", "counter": "berry" } } ] },
+    "event5": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "call", "procedure": "draw", "args": { "n": 1 } } } ] },
+    "event6": { "extends": ["eventSpace"], "abilities": [
+      { "type": "named", "name": "reward", "effect": { "op": "call", "procedure": "drawMeadow" } } ] }
+  }
+}

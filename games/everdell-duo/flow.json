@@ -1,0 +1,49 @@
+{
+  "flow": { "start": "winter", "phases": [
+
+    { "id": "winter",
+      "onEnter": [
+        { "op": "call", "procedure": "draw", "as": "hare", "args": { "n": 1 } },
+        { "op": "call", "procedure": "draw", "as": "tortoise", "args": { "n": 1 } },
+        { "op": "call", "procedure": "drawMeadow", "as": "tortoise" } ],
+      "turns": { "first": "hare" },
+      "endWhen": { "eq": [ { "add": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 12 ] },
+      "onExit": [ { "op": "call", "procedure": "seasonCleanup" } ],
+      "next": "spring" },
+
+    { "id": "spring",
+      "onEnter": [
+        { "op": "call", "procedure": "refreshRiver" },
+        { "op": "call", "procedure": "seasonProduction", "args": { "seat": "tortoise" } },
+        { "op": "call", "procedure": "seasonProduction", "args": { "seat": "hare" } },
+        { "op": "call", "procedure": "draw", "as": "hare", "args": { "n": 1 } } ],
+      "turns": { "first": "tortoise" },
+      "endWhen": { "eq": [ { "add": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 12 ] },
+      "onExit": [ { "op": "call", "procedure": "seasonCleanup" } ],
+      "next": "summer" },
+
+    { "id": "summer",
+      "onEnter": [
+        { "op": "call", "procedure": "refreshRiver" },
+        { "op": "call", "procedure": "takeMeadow", "as": "hare" },
+        { "op": "call", "procedure": "takeMeadow", "as": "tortoise" },
+        { "op": "call", "procedure": "gainAny", "as": "tortoise", "args": { "n": 1 } },
+        { "op": "refill", "zone": "meadow", "from": "deck" } ],
+      "turns": { "first": "hare" },
+      "endWhen": { "eq": [ { "add": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 12 ] },
+      "onExit": [ { "op": "call", "procedure": "seasonCleanup" } ],
+      "next": "autumn" },
+
+    { "id": "autumn",
+      "onEnter": [
+        { "op": "call", "procedure": "refreshRiver" },
+        { "op": "call", "procedure": "seasonProduction", "args": { "seat": "tortoise" } },
+        { "op": "call", "procedure": "seasonProduction", "args": { "seat": "hare" } },
+        { "op": "call", "procedure": "gainAny", "as": "hare", "args": { "n": 1 } } ],
+      "turns": { "first": "tortoise" },
+      "endWhen": { "eq": [ { "add": [ { "counter": "sun", "of": "game" }, { "counter": "moon", "of": "game" } ] }, 12 ] },
+      "onExit": [
+        { "op": "call", "procedure": "seasonCleanup" },
+        { "op": "call", "procedure": "awardJourney" } ] }
+  ] }
+}

@@ -1,0 +1,42 @@
+{
+  "zones": [
+    { "id": "deck",         "layout": "stack", "visibility": "hidden" },
+    { "id": "discard",      "layout": "stack", "visibility": "hidden", "reset": ["counters"] },
+    { "id": "meadow",       "layout": "slots", "slots": 12 },
+    { "id": "board",        "active": true },
+    { "id": "placed" },
+    { "id": "tucked" },
+    { "id": "riverStack",   "layout": "stack", "visibility": "hidden" },
+    { "id": "riverRow" },
+    { "id": "riverDiscard", "layout": "stack" },
+    { "id": "eventsA",      "layout": "stack", "visibility": "hidden" },
+    { "id": "eventsB",      "layout": "stack", "visibility": "hidden" },
+    { "id": "eventsC",      "layout": "stack", "visibility": "hidden" },
+    { "id": "eventsD",      "layout": "stack", "visibility": "hidden" },
+    { "id": "eventsE",      "layout": "stack", "visibility": "hidden" },
+    { "id": "eventPool",    "layout": "stack", "visibility": "hidden" },
+    { "id": "eventRow" },
+    { "id": "journey" },
+    { "id": "hand",     "per": "player", "visibility": "owner" },
+    { "id": "drawn",    "per": "player", "visibility": "owner" },
+    { "id": "city",     "per": "player", "active": true },
+    { "id": "workers",  "per": "player" },
+    { "id": "achieved", "per": "player" }
+  ],
+
+  "tables": {
+    "meadowReach": [ [0, 6], [0, 6, 1, 7], [1, 7, 2, 8], [2, 8, 3, 9], [3, 9, 4, 10], [4, 10, 5, 11], [5, 11] ]
+  },
+
+  "selectors": {
+    "bySun":     { "zone": "meadow", "slotIn": { "table": "meadowReach", "at": { "counter": "sun",  "of": "game" } } },
+    "byMoon":    { "zone": "meadow", "slotIn": { "table": "meadowReach", "at": { "counter": "moon", "of": "game" } } },
+    "playable":  { "anyOf": [ { "zone": "hand:$you" }, { "ref": "bySun" }, { "ref": "byMoon" } ] },
+    "myGreen":   { "zone": "city:$you", "where": { "color": "green" }, "has": "production" },
+    "visitable": { "zone": ["board", "city:*"], "has": "visit", "if": { "holds": "canVisit", "of": "$it" } },
+    "occupiable": {
+      "zone": "city:$you", "where": { "type": "construction", "color": { "sameAs": "$card" } },
+      "if": { "not": { "exists": { "zone": "city:$you", "where": { "color": { "sameAs": "$card" } },
+                                   "counter": { "occupied": { "gte": 1 } } } } } }
+  }
+}
