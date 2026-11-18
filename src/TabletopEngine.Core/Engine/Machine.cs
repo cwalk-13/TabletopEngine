@@ -2257,12 +2257,8 @@ internal sealed class Machine
         }
     }
 
-    private ImmutableArray<PlayerId> SeenBy(string name, ImmutableSortedDictionary<string, Value> fields)
-    {
-        // Slice-3 fixtures have no entities, so every event is seen by every seat. Per-entity zone
-        // visibility (SeatsThatSee) arrives with Views (slice 8).
-        return _game.Seats;
-    }
+    private ImmutableArray<PlayerId> SeenBy(string name, ImmutableSortedDictionary<string, Value> fields) =>
+        ViewBuilder.SeenBy(_game, _state, name, fields);
 
     private void EmitActionTaken(PlayerId player, string actionType) =>
         Emit("actionTaken", Fields(("player", PlayerValue(player)), ("action", TextValue(actionType))));
