@@ -37,16 +37,18 @@ internal sealed class Machine
     private int _steps;
     private int _triggersRun;
     private Fault? _fault;                          // set by a handler (settle) that must fault the whole action
+    private readonly RunTrace? _trace;             // slice 9: opt-in fuzz instrumentation (node coverage + step/trigger maxima); null = off
 
-    private Machine(CompiledGame game, GameState state)
+    private Machine(CompiledGame game, GameState state, RunTrace? trace = null)
     {
         _game = game;
         _state = state;
+        _trace = trace;
     }
 
     // ---- Public entry points -------------------------------------------------------------
 
-    public static ApplyResult Apply(CompiledGame game, GameState input, GameAction action)
+    public static ApplyResult Apply(CompiledGame game, GameState input, GameAction action, RunTrace? trace = null)
     {
         var legal = Legal.Check(game, input, action);
         if (!legal.IsLegal)
@@ -55,7 +57,7 @@ internal sealed class Machine
             return new ApplyResult(ApplyStatus.Rejected, input, ImmutableArray<GameEvent>.Empty, legal.Rejection, null);
         }
 
-        var m = new Machine(game, input);
+        var m = new Machine(game, input, trace);
         var hidden = HiddenArgs(game, input, action);
 
         if (action.Type == "choose")
@@ -74,6 +76,12 @@ internal sealed class Machine
         }
 
         var fault = m.Run();
+        if (m._trace is { } ran)
+        {
+            ran.MaxSteps = Math.Max(ran.MaxSteps, m._steps);
+            ran.MaxTriggers = Math.Max(ran.MaxTriggers, m._triggersRun);
+        }
+
         if (fault is not null)
         {
             return new ApplyResult(ApplyStatus.Faulted, input, ImmutableArray<GameEvent>.Empty, null, fault);
@@ -87,7 +95,7 @@ internal sealed class Machine
         return new ApplyResult(ApplyStatus.Applied, final, [.. m._events], null, null);
     }
 
-    public static GameState NewGame(CompiledGame game, GameSetup setup)
+    public static GameState NewGame(CompiledGame game, GameSetup setup, RunTrace? trace = null)
     {
         var def = game.Def;
 
@@ -150,7 +158,7 @@ internal sealed class Machine
             Result: null,
             Log: ImmutableList<LoggedAction>.Empty);
 
-        var m = new Machine(game, state);
+        var m = new Machine(game, state, trace);
         m.Emit("gameStarted");
         m.PushSystemEffects(game.SetupStepNodes);
         m.Drain();
@@ -578,6 +586,11 @@ internal sealed class Machine
     private Step StepTop()
     {
         var frame = Top;
+        if (_trace?.NodeHits is { } hits)
+        {
+            hits[frame.Node]++;                    // slice 9: node-execution count for fuzz coverage
+        }
+
         var node = _game.Nodes[frame.Node];
         return node.Effect switch
         {

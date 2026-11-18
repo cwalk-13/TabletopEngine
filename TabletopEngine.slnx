@@ -9,5 +9,6 @@
     <Project Path="tests/EverdellDuo.Tests/EverdellDuo.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Core.Tests/TabletopEngine.Core.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Definitions.Tests/TabletopEngine.Definitions.Tests.csproj" />
+    <Project Path="tests/TabletopEngine.Testing.Tests/TabletopEngine.Testing.Tests.csproj" />
   </Folder>
 </Solution>
