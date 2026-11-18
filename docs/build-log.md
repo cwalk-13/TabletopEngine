@@ -500,3 +500,81 @@ through `Evaluator.ResolveSelector`, so it composes with every other selector ke
   deliberate build gated on chess/Go.
 - Tests: `SpreadSelectorTests` (adjacency closure + `enter`/`land` region) and a `SpreadSpec` JSON
   round-trip in `VocabularyRoundTripTests`. 188 green.
+
+## Slice 8 (Agent C) — 2026-11-18, branch `engine/slices-6-9`
+
+**Status:** build + tests green (Debug and Release), 0 warnings. 193 tests pass (Core 84, Definitions
+108, EverdellDuo 1) — the 5 new Core tests (`ViewLeakTests`) are the slice-8 proof. Continues on
+`engine/slices-6-9`.
+
+### Build / test commands
+
+```
+dotnet build        # warnings-as-errors
+dotnet test
+dotnet test -c Release
+```
+
+Run from repo root (`TabletopEngine.slnx`).
+
+### Public surface added
+
+Four methods on `GameEngine` (all pure functions of the state handed in):
+- `PlayerView View(GameState, PlayerId viewer)` — the state projected to one seat: a zone's `Items`
+  only when that seat may see it (else just a `Count`); only the entities in zones it may see; only the
+  counters it may see; the log with other actors' hidden args masked to `"hidden"`. Stack, triggers and
+  RNG are structurally absent from `PlayerView`.
+- `ImmutableArray<GameEvent> ViewEvents(ImmutableArray<GameEvent> events, PlayerId viewer)` — an event
+  the seat is in the audience of is kept verbatim; otherwise every entity field is blanked to an empty
+  list.
+- `StateInspection Inspect(GameState)` — omniscient: the full state, the live triggers and cost
+  modifiers (rules + entities in active zones), and the stack as readable `FrameInfo` (node, path, op,
+  pc). For designers/CLI, never an agent.
+- `string Describe(GameState, GameAction)` — a short label (`"a: reveal"`, `"a chooses 2"`).
+
+Internal: `ViewBuilder` (the shared view/visibility logic, incl. `SeatsThatSee` and `SeenBy`).
+`Machine.SeenBy` (stubbed "every seat" in slices 3–7) now delegates to `ViewBuilder.SeenBy`, so emitted
+events finally carry a real audience. The `PlayerView` / `ZoneView` / `StateInspection` / `LiveTrigger`
+/ `LiveModifier` / `FrameInfo` records already existed in `Views.cs`; this slice fills in their builder.
+
+### Under-specified in the pseudocode, and how it was resolved
+
+- **The owner of an `Owner`-visibility zone is the zone-id suffix.** A per-player zone is `"<base>:<seat>"`
+  (e.g. `hand:a`); `SeatsThatSee` splits on `:` and reveals to that seat. A shared zone has no suffix and
+  thus no owner, so `Owner` visibility there reveals to **nobody** (the safe, non-leaking reading).
+  (06-core-loop.md, "SeatsThatSee"; zone ids per `Ids.cs`.)
+- **`SeenBy`'s generic case is an intersection over every entity the event names.** "The seats that see
+  every entity field in the zone it is in now" is implemented as: a seat is in the audience iff it sees
+  the current zone of *every* entity across *all* entity-valued fields. An event with no entity field →
+  every seat; `entityMoved`/`entityAttached` → union of `from`/`to`; `revealed` → its `player` field, or
+  every seat when absent. (06, "SeenBy".)
+- **`ZoneView.Count` is the entity count, not the slot count.** For a `Slots` zone the stored list is
+  fixed-size with nulls for empty slots; `Count` is the non-null entries, and a visible zone's `Items`
+  is the raw list (nulls kept, so slot positions survive). (02-types.md, `ZoneView`; 06, "The view".)
+- **Counter visibility uses the `CounterDef`.** A player counter shows to a viewer when it is `Public`,
+  or `Owner` and the viewer owns it; a game (global) counter shows only when `Public`; `Hidden` never
+  shows. (06, "The view": "counters with Visibility Public, plus those with Owner when p == viewer".)
+- **`Inspect`'s "live" = active-zone membership**, the same notion trigger candidacy uses, listed in a
+  stable order (rules in definition order; then shared active zones, then each seat's active zones in
+  seat order — no `Flow.Active` rotation, since membership, not resolution order, is what a debug
+  snapshot wants). Paths are the loader's node/ability paths. (01-design.md, "Inspect state".)
+
+### Proof
+
+`ViewLeakTests.HighCardViewsAndEventsNeverLeakAHiddenEntityId`: 500 random High Card games; after every
+action, for each seat, the set of entities that seat cannot see (deck is hidden; the opponent's hand is
+owner-only) must appear in **neither** its `View` (entities, visible zones' items, hosts, redacted log
+args) **nor** its redacted `ViewEvents`. A `sawHidden` guard fails the test if the fuzz never reached a
+hidden-entity state (so the proof can't pass vacuously), plus `OpeningView…` asserts the opening
+position really hides the opponent's hand while showing one's own, and `RevealedCardsBecomeVisible…`
+asserts a card played to the public zone becomes visible to both seats with un-redacted move events.
+
+### Known gaps / for later slices
+
+- **Counter visibility is spec-faithful but not fixture-exercised.** No fixture declares a non-`Public`
+  counter (High Card has none; the leak proof is about entities), so the `Owner`/`Hidden` counter paths
+  in `View` are covered by reading, not by a fixture. A game with hidden scores would exercise them.
+- **`Describe` has no format contract yet.** The labels are readable and deterministic but arbitrary;
+  the CLI (slice 9) is the first real consumer and may want to pin a format.
+- **Entity-granted actions / per-param binding** remain deferred (unchanged since slice 5); they do not
+  affect the view layer.
