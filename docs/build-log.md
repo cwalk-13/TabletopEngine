@@ -1070,3 +1070,66 @@ dotnet test  TabletopEngine.slnx            # full suite, no regressions
 - **`where` retyping covers player/zone/entity fields**; a counter/text field stays a literal match
   (as declared). Engine events still have no payload schema here, so their `where` is matched as
   written.
+
+## Slices 13–15 balance (Agent F) — 2026-11-19, branch `engine/balance`
+
+The simulation-and-balance feature (`08-simulation-and-balance.md`) is **complete**: declare
+game-specific metrics, play thousands of seeded games recording per-game metrics, and aggregate them
+into an interpretable report that surfaces seat advantage, length, score composition, declared metrics,
+dead content and logic flaws. Everything is **out-of-core** — `TabletopEngine.Definitions` (metric
+validation only), `TabletopEngine.Testing`, `TabletopEngine.Cli` and `games/` data — and the engine
+stayed frozen throughout. Three gated slices, each committed separately: slice 13 `c996b6f`, slice 14
+`3f32c72`, slice 15 (this commit). Full suite **235 pass**, Debug and Release, 0 warnings (Definitions
+119, Core 95, Testing 16, EverdellDuo 5).
+
+**Slice 13 — metric declaration + static validation** (`Definitions`). `checks.metrics` as a third
+checks list: `Metric` with kinds `tally`/`gauge`/`event`, `per` game/seat, `reduce`; parsed with
+kind-specific keys and round-tripping; reference/scope validation (event `on` declared, `where` fields
+present, `value` counters exist). Detail in that slice's section above.
+
+**Slice 14 — collectors + the run loop** (`Testing`). `ICollector` + tally/gauge/event collectors
+(evaluating through the engine's own `Evaluator`; event `where` retyped against the declared field type
+so a per-seat `{player:$you}` resolves to the seat); built-in winners/seat/length/score fields; node
+coverage aggregated like `Fuzz`. `BalanceLab.Run` is `Simulator.Fuzz` with observers attached — the
+identical games, the same invariants, the same fan-out — returning a `BalanceRun` of per-game rows.
+
+**Slice 15 — report, rendering, CLI** (`Testing` + `Cli`), this slice:
+- **`BalanceReport.Summarize(run, def)`** aggregates the rows: `Integrity` (faults + invariant breaks
+  with reproductions), `OutcomeSummary` (per-seat win rate with a **Wilson 95% interval** + draw rate),
+  `LengthSummary`/`ScoreSummary` as distributions (mean/p50/p95/min/max) plus **score composition**
+  (each line's share of total points), one `MetricSummary` per declared-metric key, and a
+  `CoverageSummary` that rolls node hits up to **nodes- and cards-never-reached**. Deterministic and
+  timing-free, so two same-seed runs are byte-identical.
+- **Rendering**: `ToJson()` (the canonical product) and `ToText(gameId)` (the CLI summary).
+- **The `balance` CLI command**: `balance <game> [--games N] [--seed S] [--jobs J] [--only ids]
+  [--out report.json] [--keep-all]`, printing the text report and gating CI with **exit 1 when the
+  integrity section is non-empty** (exit 0 clean), as `simulate` does.
+- **Opt-in outlier flagging** in `BalanceOptions` (`FlagScoreSpreadAbove`/`FlagActionsAbove`/
+  `FlagActionsBelow`, all default off, so a plain run keeps only integrity failures).
+- **`checks.metrics` added to `games/everdell-duo/`** (the five 08 examples). This changed the
+  definition hash, so the **golden master was re-recorded**: identical 170 actions (metrics don't
+  affect play), new pinned final hash `04d58a3e…`; `GoldenMasterTests` green.
+- **Proofs** (`tests/TabletopEngine.Testing.Tests/BalanceReportTests.cs`): a first-mover-wins fixture
+  reports seat a at **100% [lo > 0.95]**; a planted dead card (`ghost`, never invoked) shows in
+  `CoverageSummary.CardsNeverReached`; an always-false author invariant surfaces in `Integrity`
+  (10/10 games) and a retained record replays byte-exact and reproduces the same violation; the
+  aggregate JSON is identical across two same-seed runs; opt-in spread-flagging retains blowouts.
+
+### Headline numbers — `balance games/everdell-duo --games 10000 --seed 1`
+
+Runs **clean** (integrity empty, exit 0), ~336 ms/game — the balance observers add negligible overhead
+over slice 11's ~330 ms correctness fuzz.
+
+- **Seat win rate (the headline balance number):** hare (first seat) **51.2% [50.2, 52.1]**, tortoise
+  **48.8% [47.8, 49.8]**, 1 draw — a small but real, quantified first-seat edge under random play.
+- **Length:** mean **173 actions** (p50 174, p95 207, range 97–262); turns constant at 48.
+- **Score composition (where points come from):** cards **46.8%**, events **32.4%**, tokens **16.2%**,
+  prosperity **4.6%** — prosperity is near-dead weight under random play, a concrete balance flag.
+- **Dead content:** 554/566 nodes reached; **2 fully-dead cards** (`gazette`, `skyBridge`) and **12
+  unreached nodes** — exactly the clocktower / diplomat / gazette / masterBuilder / shopkeeper /
+  skyBridge / stargazer trigger branches the slice-11 log flagged by hand, now rolled up automatically.
+- **Metric cross-check:** `cardsPlayedBySeat` and `finalCitySize` agree per seat (hare 37,852 /
+  tortoise 38,347), confirming the event and gauge collectors measure the same reality.
+
+This closes the balance feature (08 slices 13–15). Slice 16 (non-random greedy/heuristic agents, to
+sharpen the cost-tuning signal random play is weak at) remains the optional follow-up.

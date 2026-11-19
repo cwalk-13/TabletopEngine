@@ -27,6 +27,15 @@
     "invariants": [
       { "id": "cardsConserved", "holds": { "eq": [ { "count": { "kind": "card" } }, 80 ] } },
       { "id": "workersConserved", "holds": { "eq": [ { "count": { "kind": "worker" } }, 6 ] } }
+    ],
+    "metrics": [
+      { "id": "cardsPlayed",       "kind": "event", "on": "cardPlayed" },
+      { "id": "cardsPlayedBySeat", "kind": "event", "on": "cardPlayed", "where": { "player": "$you" }, "per": "seat" },
+      { "id": "workersPlaced",     "kind": "event", "on": "workerPlaced" },
+      { "id": "finalCitySize",     "kind": "gauge", "per": "seat", "value": { "count": { "zone": "city:$you" } } },
+      { "id": "leftoverResources", "kind": "gauge", "per": "seat",
+        "value": { "add": [ { "counter": "twig",  "of": "$you" }, { "counter": "resin", "of": "$you" },
+                            { "counter": "pebble", "of": "$you" }, { "counter": "berry", "of": "$you" } ] } }
     ]
   }
 }

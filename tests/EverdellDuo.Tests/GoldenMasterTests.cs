@@ -10,7 +10,9 @@ namespace EverdellDuo.Tests;
 public class GoldenMasterTests
 {
     private const ulong Seed = 20261118;
-    private const string FinalHash = "5496c3af38d646e2bd1f367e38fc418065c8b2fdb7f2feed1ee793ea83715947";
+    // Re-recorded in slice 15 when checks.metrics was added to the definition (metrics do not change
+    // play — the 170 actions are identical — only the embedded definition hash and the derived hashes).
+    private const string FinalHash = "04d58a3ebe7ab9d5971aade9cc464d4bbf301cb883d8420f486c00787aee2f58";
 
     private static string GoldenPath() => Path.Combine(AppContext.BaseDirectory, "golden.record.json");
 

@@ -15,7 +15,10 @@ public sealed record BalanceOptions(
     ImmutableArray<string>? OnlyMetrics = null,
     bool KeepAllRecords = false,
     int MaxFlaggedRecords = 50,
-    int? MaxDegreeOfParallelism = null);
+    int? MaxDegreeOfParallelism = null,
+    int? FlagScoreSpreadAbove = null,            // flag (and retain) an OK game whose winner-loser spread exceeds this
+    int? FlagActionsAbove = null,                // flag an OK game longer than this
+    int? FlagActionsBelow = null);               // flag an OK game shorter than this
 
 /// <summary>How a game ended, for the integrity layer. A faulted or invariant-broken game is a logic
 /// flaw and is retained with its record. docs/engine-design/08-simulation-and-balance.md.</summary>
@@ -275,6 +278,12 @@ public static class BalanceLab
             worker.Rows.Add(new GameOutcome(
                 index, setup.Seed, result2.Winners, winnerSeat, totals.ToImmutable(), lines.ToImmutable(),
                 turns, actions.Count, state.Flow.Phase, OutcomeStatus.Ok, null, MetricsOf(collectors)));
+
+            if (OutlierReason(options, result2, actions.Count) is { } outlier)
+            {
+                worker.Flagged.Add(new FlaggedGame(outlier, Record(engine, setup, actions.ToImmutable()), index, setup.Seed));
+            }
+
             return;
         }
 
@@ -302,6 +311,34 @@ public static class BalanceLab
 
     private static GameRecord Record(GameEngine engine, GameSetup setup, ImmutableArray<GameAction> actions) =>
         new(engine.DefinitionHash, setup, actions, NoCheckpoints);
+
+    /// <summary>The opt-in outlier flags (docs/engine-design/08, "Flagging"): an OK game is retained
+    /// as a reproduction when it crosses a bound set in <see cref="BalanceOptions"/>. All default off,
+    /// so a plain run keeps only integrity failures. Faults/invariant breaks are always retained
+    /// separately.</summary>
+    private static string? OutlierReason(BalanceOptions options, GameResult result, int actions)
+    {
+        if (options.FlagScoreSpreadAbove is { } spreadMax && result.Scores.Count > 0)
+        {
+            var spread = result.Scores.Values.Max(s => s.Total) - result.Scores.Values.Min(s => s.Total);
+            if (spread > spreadMax)
+            {
+                return $"score spread {spread} > {spreadMax}";
+            }
+        }
+
+        if (options.FlagActionsAbove is { } hi && actions > hi)
+        {
+            return $"length {actions} actions > {hi}";
+        }
+
+        if (options.FlagActionsBelow is { } lo && actions < lo)
+        {
+            return $"length {actions} actions < {lo}";
+        }
+
+        return null;
+    }
 
     /// <summary>Per-thread accumulator: its own node-hit trace (so games never contend), its outcome
     /// rows and its flagged records. Merged under a lock in <see cref="Run"/>.</summary>

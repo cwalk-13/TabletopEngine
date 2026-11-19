@@ -37,9 +37,15 @@ public class BalanceTests
         var winners = run.Outcomes.Where(o => o.WinnerSeat is { }).Select(o => o.WinnerSeat!.Value).Distinct().ToList();
         Assert.True(winners.Count >= 2, "expected both seats to win at least one of 1,000 games");
 
-        // Everdell declares no checks.metrics yet, so the declared-metric payload is empty; the built-in
-        // fields above are what a metric-free game contributes.
-        Assert.All(run.Outcomes, o => Assert.Empty(o.Metrics));
+        // Everdell declares checks.metrics (added in slice 15), so every row carries the declared
+        // payload: per-game event counts and per-seat gauges keyed id:<seat>.
+        Assert.All(run.Outcomes, o =>
+        {
+            Assert.Contains("cardsPlayed", o.Metrics.Keys);
+            Assert.Contains("workersPlaced", o.Metrics.Keys);
+            Assert.Contains("finalCitySize:hare", o.Metrics.Keys);
+            Assert.Contains("leftoverResources:tortoise", o.Metrics.Keys);
+        });
 
         // Node coverage was aggregated across all games (hits parallel to the node paths).
         Assert.Equal(run.Coverage.NodePaths.Length, run.Coverage.Hits.Length);
