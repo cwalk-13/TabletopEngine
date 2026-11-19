@@ -1,0 +1,24 @@
+{
+  // One of each of the 52 card definitions, shuffled into the stock; five dealt to
+  // each seat; the next card flipped to start the discard, and the called suit set
+  // from it. Setup takes no choices (even if the flip is an 8, its suit stands) —
+  // setup.steps may not contain a choice, a may or a pay.
+  "setup": {
+    "components": [ { "zone": "stock", "kind": "card", "count": 1 } ],
+    "steps": [
+      { "op": "shuffle", "zone": "stock" },
+      {
+        "op": "repeat",
+        "times": 5,
+        "effect": {
+          "op": "forEach",
+          "over": "players",
+          "bind": "p",
+          "effect": { "op": "move", "what": { "zone": "stock", "top": 1 }, "to": { "zone": "hand", "of": "$p" } }
+        }
+      },
+      { "op": "move", "what": { "zone": "stock", "top": 1 }, "to": "discard" },
+      { "op": "set", "of": "game", "counter": "calledSuit", "value": { "prop": "suit", "of": { "the": { "zone": "discard", "top": 1 } } } }
+    ]
+  }
+}
