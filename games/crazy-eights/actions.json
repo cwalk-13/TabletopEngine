@@ -1,0 +1,59 @@
+{
+  "actions": [
+    // Play one matching card. The param enumerates every playable card in hand (so
+    // two different playable cards are two legal `play` actions — per-param candidate
+    // binding). An 8 is wild: the player then names the suit in force; any other card
+    // sets the called suit to its own suit.
+    {
+      "id": "play",
+      "slot": "main",
+      "params": { "card": { "ref": "myPlayable" } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "move", "what": "$card", "to": "discard" },
+          {
+            "op": "if",
+            "cond": { "eq": [ { "prop": "rank", "of": "$card" }, 8 ] },
+            "then": {
+              "op": "seq",
+              "steps": [
+                { "op": "chooseNumber", "min": 1, "max": 4, "bind": "s",
+                  "prompt": "Name a suit: 1=clubs 2=diamonds 3=hearts 4=spades" },
+                { "op": "set", "of": "game", "counter": "calledSuit", "value": { "var": "s" } }
+              ]
+            },
+            "else": { "op": "set", "of": "game", "counter": "calledSuit", "value": { "prop": "suit", "of": "$card" } }
+          }
+        ]
+      }
+    },
+
+    // Draw when — and only when — no card in hand is playable. If the stock is empty,
+    // the discard (all but its top card) is reshuffled back into it first. If there is
+    // then still nothing to draw, the move fizzles and the turn simply passes. Either
+    // way the main action resolves and the turn ends.
+    {
+      "id": "draw",
+      "slot": "main",
+      "require": { "not": { "exists": { "ref": "myPlayable" } } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          {
+            "op": "if",
+            "cond": { "eq": [ { "count": { "zone": "stock" } }, 0 ] },
+            "then": {
+              "op": "seq",
+              "steps": [
+                { "op": "move", "what": { "zone": "discard", "not": { "the": { "zone": "discard", "top": 1 } } }, "to": "stock" },
+                { "op": "shuffle", "zone": "stock" }
+              ]
+            }
+          },
+          { "op": "move", "what": { "zone": "stock", "top": 1 }, "to": "hand:$you" }
+        ]
+      }
+    }
+  ]
+}

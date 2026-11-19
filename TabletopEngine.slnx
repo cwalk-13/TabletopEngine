@@ -6,6 +6,7 @@
     <Project Path="src/TabletopEngine.Testing/TabletopEngine.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/CrazyEights.Tests/CrazyEights.Tests.csproj" />
     <Project Path="tests/EverdellDuo.Tests/EverdellDuo.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Core.Tests/TabletopEngine.Core.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Definitions.Tests/TabletopEngine.Definitions.Tests.csproj" />
