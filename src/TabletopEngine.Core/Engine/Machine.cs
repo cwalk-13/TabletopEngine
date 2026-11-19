@@ -69,7 +69,9 @@ internal sealed class Machine
             var found = Legal.FindAction(game, input, action.Type, action.Actor)
                 ?? throw new InvalidOperationException("CheckLegal accepted an action that FindAction cannot locate.");
             m.EmitActionTaken(action.Actor, action.Type);
-            var node = game.ActionNodeById[found.Def.Id];
+            var node = found.Carrier is { } carrierId
+                ? game.GrantedActionNode[$"{input.Entities[carrierId].Def}/{found.Def.Id}"]
+                : game.ActionNodeById[found.Def.Id];
             var root = found.Def.Slot == ActionSlot.Main ? RootKind.MainAction : RootKind.FreeAction;
             m.PushRoot(node, root, action.Actor, found.Carrier, ArgsToVars(action.Args));
             m._state = m._state with { Decision = null };

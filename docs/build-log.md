@@ -770,3 +770,53 @@ dotnet run --project src/TabletopEngine.Cli -- play     games/everdell-duo   # t
 Scenarios (one per card / Farm / River tile / Event tile) and the coverage proof are **not written**:
 they require the engine to run the actions, which it cannot today. They are the remaining slice-10
 work, gated on the blocker above.
+
+---
+
+## Post-freeze vocabulary change (Agent B) — 2026-11-18, branch `engine/everdell`
+
+Resolves the slice-10 blocker above by the **engine route** (option (a)): the deferred slice-4 action
+layer is now built, as a general change to the vocabulary logged in `docs/vocabulary-changes.md`.
+This is a post-freeze change to `src/TabletopEngine.Core` (not `src/TabletopEngine.Definitions`),
+the escape hatch 07-build-order.md §Slices permits.
+
+**Build / tests:** `dotnet build TabletopEngine.slnx` clean (0 warnings, warnings-as-errors; banned-API
+analyzer green). Full suite green — **211 tests** (Core 95, Definitions 108, Testing 7, EverdellDuo
+1), Debug. Anti-drift scan clean (no `grant`/`spotA`/`spotB`/`bridge`/`leaf`/`placeHigh` in `src/`).
+
+**What was under-built, and how resolved.** Per-param candidate binding and entity-granted actions
+(`type: "action"`) — documented in doc 04 ("actions") and doc 06 ("CheckLegal and LegalActions",
+425–468) — were never a named deliverable of any slice, and no slice 3–5 proof fixture (all
+parameterless) forced them, so they were stubbed ("slice 4" in the code; "deferred" in every
+build-log entry) and never came due; the slice-9 feature-complete claim overlooked the standing
+deferral. The definition model and the apply/run/log paths were already complete (`ArgsToVars`,
+`HiddenArgs`, `PushRoot` carrier); only `Legal` was stubbed (`Bindings` threw; `AvailableActions`
+skipped entities). Detail in `docs/vocabulary-changes.md`.
+
+**Public surface added:** none (`GameEngine` unchanged). Internal only: `CompiledGame.GrantedActionNode`;
+`Legal.AvailableActions` gains a `GameState` parameter.
+
+**Engine changes:** `Legal.cs` (offer entity-granted actions; enumerate per-param bindings with the
+interchangeable collapse; thread the binding into the `require` env; validate candidates in `Check`),
+`CompiledGame.cs` (record the granted-action effect node + a top-level/granted id-collision guard),
+`Machine.cs` (resolve a granted action's node from `GrantedActionNode`).
+
+**Proof added:** `games/grant/` + `tests/TabletopEngine.Core.Tests/GrantedActionTests.cs` (scenarios
+for enumeration, collapse-to-lower-id, later-param-sees-earlier, `require` filtering, granted action
+to every seat, `Check` `BadArgument`/`RequirementNotMet`, hidden-arg redaction; 1,000-game fuzz with
+conservation + no-dead-end; 200 replay-identical). `grant` added to the save-at-every-decision suite.
+
+**Everdell Duo unblocked.** `simulate games/everdell-duo --games 5` runs clean (was: threw before
+turn 1); `play` / `simulate` now work. The remaining slice-10 work (per-card / Farm / River / Event
+scenarios and the coverage proof) is now runnable — 5 random games leave many card nodes unreached,
+as expected without the scenarios. Mean game time is ~900 ms, well over the 10 ms slice-11 goal
+(reported, not enforced) — worth a look during slice 11.
+
+**Commands:**
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet build TabletopEngine.slnx
+dotnet test  TabletopEngine.slnx
+dotnet run --project src/TabletopEngine.Cli -- simulate games/everdell-duo --games 5
+```

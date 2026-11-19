@@ -74,6 +74,7 @@ public class SaveLoadFuzzTests
     [InlineData("collect", 120)]       // chooseEntity + a folded may + chooseBranch each turn
     [InlineData("pig", 40)]            // chooseNumber
     [InlineData("high-card", 40)]      // chooseNumber over a hidden hand
+    [InlineData("grant", 60)]          // parameterized and entity-granted actions
     public void SaveAndReloadAtEveryDecisionMatchesTheStraightRun(string game, int count)
     {
         var engine = LoadFixture(game);

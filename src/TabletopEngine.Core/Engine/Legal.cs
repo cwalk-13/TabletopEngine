@@ -6,10 +6,12 @@ namespace TabletopEngine.Core;
 /// <summary>Pure legality: <see cref="Actions"/> enumerates every legal action and
 /// <see cref="Check"/> tests one, neither running an effect nor building a trial state.
 /// docs/engine-design/06-core-loop.md, "CheckLegal and LegalActions".</summary>
-/// <remarks>Slice 3 covers parameterless actions (every slice-3 fixture action has no params) and
-/// the <c>chooseNumber</c> options. Entity-granted actions, per-param candidate binding and the
-/// interchangeable-binding collapse arrive with entities (slice 4); the other choice ops' options
-/// arrive with slice 5.</remarks>
+/// <remarks>Actions may be top-level or granted by an entity ability (<c>type: "action"</c>) on an
+/// entity in an active zone the seat controls; each is offered once per legal binding of its
+/// <c>params</c> (one entity per param, name order, interchangeable candidates collapsed to one).
+/// docs/engine-design/06-core-loop.md, "CheckLegal and LegalActions". The per-param binding and
+/// entity-granted actions were a slice-4 deferral delivered post-freeze; see
+/// docs/vocabulary-changes.md.</remarks>
 internal static class Legal
 {
     private static readonly Legality Ok = new(true, null);
@@ -64,11 +66,11 @@ internal static class Legal
     private static IEnumerable<(ActionDef Def, GameAction Action)> EnumerateTurnActions(CompiledGame game, GameState state, PlayerId seat)
     {
         var evaluator = new Evaluator(game, state);
-        foreach (var (def, carrier) in AvailableActions(game, seat))
+        foreach (var (def, carrier) in AvailableActions(game, state, seat))
         {
-            foreach (var binding in Bindings(def))
+            foreach (var binding in Bindings(game, state, evaluator, def, seat, carrier))
             {
-                var env = new EvalEnv(seat, carrier, null, EvalEnv.EmptyVars);
+                var env = new EvalEnv(seat, carrier, null, VarsFromArgs(binding));
                 if (def.Require is null || evaluator.Holds(env, def.Require))
                 {
                     yield return (def, new GameAction(seat, def.Id, binding));
@@ -77,17 +79,85 @@ internal static class Legal
         }
     }
 
-    private static IEnumerable<(ActionDef Def, EntityId? Carrier)> AvailableActions(CompiledGame game, PlayerId seat)
+    private static IEnumerable<(ActionDef Def, EntityId? Carrier)> AvailableActions(CompiledGame game, GameState state, PlayerId seat)
     {
         foreach (var def in game.Def.Actions)
         {
             yield return (def, null);
         }
 
-        // Entity-granted ActionAbilities in active zones the seat controls: slice 4 (no slice-3 fixture grants actions).
+        // Then every ActionAbility on an entity in an active zone the seat controls, in candidate order
+        // (shared zones then the seat's own), each entity's abilities in ability order; carrier = that entity.
+        foreach (var (entityId, _) in ActiveZoneEntities(game, state, seat))
+        {
+            if (!state.Entities.TryGetValue(entityId, out var instance))
+            {
+                continue;
+            }
+
+            foreach (var ability in game.Entities[instance.Def].Abilities)
+            {
+                if (ability is ActionAbility granted)
+                {
+                    yield return (granted.Action, entityId);
+                }
+            }
+        }
     }
 
-    private static IEnumerable<ImmutableSortedDictionary<string, string>> Bindings(ActionDef def)
+    /// <summary>Entities in active zones the seat controls, in candidate order: each shared active zone
+    /// in definition order (controller null), then the seat's own active per-player zones in definition
+    /// order (controller the seat); entities within a zone in zone order. The single-seat counterpart to
+    /// the all-seats trigger walk in <see cref="Machine"/>. docs/engine-design/06-core-loop.md,
+    /// "AvailableActions".</summary>
+    private static IEnumerable<(EntityId Entity, PlayerId? Controller)> ActiveZoneEntities(CompiledGame game, GameState state, PlayerId seat)
+    {
+        foreach (var zoneDef in game.Def.Zones)
+        {
+            if (zoneDef is { Active: true, Per: ZoneOwnership.Shared })
+            {
+                foreach (var id in ZoneContents(state, new ZoneId(zoneDef.Id)))
+                {
+                    yield return (id, null);
+                }
+            }
+        }
+
+        foreach (var zoneDef in game.Def.Zones)
+        {
+            if (zoneDef is { Active: true, Per: ZoneOwnership.Player })
+            {
+                foreach (var id in ZoneContents(state, new ZoneId($"{zoneDef.Id}:{seat.Value}")))
+                {
+                    yield return (id, seat);
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<EntityId> ZoneContents(GameState state, ZoneId zone)
+    {
+        if (!state.Zones.TryGetValue(zone, out var list))
+        {
+            yield break;
+        }
+
+        foreach (var slot in list)
+        {
+            if (slot is { } id)
+            {
+                yield return id;
+            }
+        }
+    }
+
+    /// <summary>Every legal binding of <paramref name="def"/>'s params: one entity per param in name
+    /// (ordinal) order, candidates recomputed with the earlier params in scope so a later selector may
+    /// name an earlier one, the combinations in candidate order. Interchangeable candidates collapse to
+    /// one. An action with no params has a single empty binding. docs/engine-design/06-core-loop.md,
+    /// "Bindings".</summary>
+    private static IEnumerable<ImmutableSortedDictionary<string, string>> Bindings(
+        CompiledGame game, GameState state, Evaluator evaluator, ActionDef def, PlayerId seat, EntityId? carrier)
     {
         if (def.Params.IsEmpty)
         {
@@ -95,13 +165,137 @@ internal static class Legal
             yield break;
         }
 
-        throw new NotSupportedException(
-            $"Action '{def.Id}' has parameters; per-param candidate binding arrives with entities (slice 4).");
+        var names = def.Params.Keys.ToImmutableArray();
+        foreach (var binding in Bind(0, EmptyArgs, EvalEnv.EmptyVars))
+        {
+            yield return binding;
+        }
+
+        IEnumerable<ImmutableSortedDictionary<string, string>> Bind(
+            int index, ImmutableSortedDictionary<string, string> args, ImmutableSortedDictionary<string, Value> vars)
+        {
+            if (index == names.Length)
+            {
+                yield return args;
+                yield break;
+            }
+
+            var name = names[index];
+            var env = new EvalEnv(seat, carrier, null, vars);
+            var candidates = evaluator.ResolveTarget(env, def.Params[name]);
+            foreach (var id in CollapseInterchangeable(state, candidates))
+            {
+                var nextArgs = args.SetItem(name, EntityIdFormat.Format(id));
+                var nextVars = vars.SetItem(name, EntityValue(id));
+                foreach (var binding in Bind(index + 1, nextArgs, nextVars))
+                {
+                    yield return binding;
+                }
+            }
+        }
+    }
+
+    private static ImmutableSortedDictionary<string, Value> VarsFromArgs(ImmutableSortedDictionary<string, string> args)
+    {
+        var vars = EvalEnv.EmptyVars;
+        foreach (var (name, text) in args)
+        {
+            vars = vars.SetItem(name, EntityValue(EntityIdFormat.Parse(text)));
+        }
+
+        return vars;
+    }
+
+    private static Value EntityValue(EntityId id) => new(ValueKind.Entities, 0, null, [id], null);
+
+    /// <summary>Collapses interchangeable candidates — same def, zone, owner, host and counters, with
+    /// nothing attached to either — to one representative, the lower entity id, in first-seen order.
+    /// docs/engine-design/07-build-order.md, "Calls this spec introduced" #3.</summary>
+    private static IReadOnlyList<EntityId> CollapseInterchangeable(GameState state, ImmutableArray<EntityId> candidates)
+    {
+        var reps = new List<EntityId>();
+        foreach (var id in candidates)
+        {
+            var merged = false;
+            for (var k = 0; k < reps.Count; k++)
+            {
+                if (Interchangeable(state, reps[k], id))
+                {
+                    if (id.Value < reps[k].Value)
+                    {
+                        reps[k] = id;
+                    }
+
+                    merged = true;
+                    break;
+                }
+            }
+
+            if (!merged)
+            {
+                reps.Add(id);
+            }
+        }
+
+        return reps;
+    }
+
+    private static bool Interchangeable(GameState state, EntityId a, EntityId b)
+    {
+        if (a.Equals(b))
+        {
+            return true;
+        }
+
+        if (!state.Entities.TryGetValue(a, out var ea) || !state.Entities.TryGetValue(b, out var eb))
+        {
+            return false;
+        }
+
+        return string.Equals(ea.Def, eb.Def, StringComparison.Ordinal)
+            && Equals(ea.Owner, eb.Owner)
+            && ea.Zone.Equals(eb.Zone)
+            && Equals(ea.Host, eb.Host)
+            && CountersEqual(ea.Counters, eb.Counters)
+            && !HasAttachment(state, a)
+            && !HasAttachment(state, b);
+    }
+
+    private static bool HasAttachment(GameState state, EntityId host)
+    {
+        foreach (var entity in state.Entities.Values)
+        {
+            if (entity.Host is { } h && h.Equals(host))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CountersEqual(
+        ImmutableSortedDictionary<string, int> x, ImmutableSortedDictionary<string, int> y)
+    {
+        if (x.Count != y.Count)
+        {
+            return false;
+        }
+
+        foreach (var (key, value) in x)
+        {
+            if (!y.TryGetValue(key, out var other) || other != value)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static (ActionDef Def, EntityId? Carrier)? FindAction(CompiledGame game, GameState state, string type, PlayerId actor)
     {
-        foreach (var (def, carrier) in AvailableActions(game, actor))
+        foreach (var (def, carrier) in AvailableActions(game, state, actor))
         {
             if (def.Id == type)
             {
@@ -156,9 +350,29 @@ internal static class Legal
             return Reject(RejectionCode.BadArgument, $"'{action.Type}' expects arguments {FormatKeys(def.Params.Keys)}.");
         }
 
-        // Per-param candidate binding: slice 4. Slice-3 actions are parameterless, so there is nothing to bind.
-        var env = new EvalEnv(action.Actor, carrier, null, EvalEnv.EmptyVars);
-        if (def.Require is not null && !new Evaluator(game, state).Holds(env, def.Require))
+        // Bind each param in name order: its value must parse as an entity id and be a candidate of that
+        // param's selector, recomputed with the earlier params in scope. Then test require with the full
+        // binding. docs/engine-design/06-core-loop.md, "CheckLegal".
+        var evaluator = new Evaluator(game, state);
+        var vars = EvalEnv.EmptyVars;
+        foreach (var name in def.Params.Keys)
+        {
+            var env = new EvalEnv(action.Actor, carrier, null, vars);
+            if (!EntityIdFormat.TryParse(action.Args[name], out var id))
+            {
+                return Reject(RejectionCode.BadArgument, $"'{name}' is not an entity id.");
+            }
+
+            if (!evaluator.ResolveTarget(env, def.Params[name]).Contains(id))
+            {
+                return Reject(RejectionCode.BadArgument, $"'{EntityIdFormat.Format(id)}' is not a candidate for '{name}'.");
+            }
+
+            vars = vars.SetItem(name, EntityValue(id));
+        }
+
+        var fullEnv = new EvalEnv(action.Actor, carrier, null, vars);
+        if (def.Require is not null && !evaluator.Holds(fullEnv, def.Require))
         {
             return Reject(RejectionCode.RequirementNotMet, $"'{action.Type}' is not currently allowed.");
         }

@@ -38,6 +38,7 @@ internal sealed class CompiledGame
     public required ImmutableSortedDictionary<string, ZoneDef> ZonesById { get; init; }    // base zone id -> def
     public required ImmutableArray<PlayerId> Seats { get; init; }
     public required ImmutableSortedDictionary<string, int> ActionNodeById { get; init; }
+    public required ImmutableSortedDictionary<string, int> GrantedActionNode { get; init; } // "<entityDefId>/<actionId>" -> that granted action's effect node
     public required ImmutableSortedDictionary<string, int> AbilityNode { get; init; }      // "<defId>/<abilityName>" -> node id
     public required ImmutableSortedDictionary<string, int> ModifierOnUseNode { get; init; }   // "<defId>/<modifierId>" -> onUse node id
     public required ImmutableSortedDictionary<string, int> ProcedureNode { get; init; }    // procedure name -> node id
@@ -71,6 +72,7 @@ internal static class GameLoader
 
         var builders = new List<NodeBuilder>();
         var abilityNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
+        var grantedActionNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var modifierOnUse = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var procedureNode = ImmutableSortedDictionary.CreateBuilder<string, int>(StringComparer.Ordinal);
         var ruleTriggers = new List<(string On, TriggerRef Ref)>();
@@ -144,7 +146,13 @@ internal static class GameLoader
                         entityTriggers.Add((trigger.On, new TriggerRef(id, j, Number(trigger.Effect, $"{abilityPath}/effect"))));
                         break;
                     case ActionAbility action:
-                        Number(action.Action.Effect, $"{abilityPath}/action/effect");
+                        if (actionNodeById.ContainsKey(action.Action.Id))
+                        {
+                            throw new InvalidOperationException(
+                                $"Entity '{id}' grants action '{action.Action.Id}', which is also a top-level action id; action ids must be distinct.");
+                        }
+
+                        grantedActionNode[$"{id}/{action.Action.Id}"] = Number(action.Action.Effect, $"{abilityPath}/action/effect");
                         break;
                     case CostModifierAbility cm when cm.OnUse is { } onUse:
                         modifierOnUse[$"{id}/{cm.Id}"] = Number(onUse, $"{abilityPath}/onUse");
@@ -259,6 +267,7 @@ internal static class GameLoader
             ZonesById = zonesById.ToImmutable(),
             Seats = def.Game.Seats.Select(s => new PlayerId(s)).ToImmutableArray(),
             ActionNodeById = actionNodeById.ToImmutable(),
+            GrantedActionNode = grantedActionNode.ToImmutable(),
             AbilityNode = abilityNode.ToImmutable(),
             ModifierOnUseNode = modifierOnUse.ToImmutable(),
             ProcedureNode = procedureNode.ToImmutable(),
