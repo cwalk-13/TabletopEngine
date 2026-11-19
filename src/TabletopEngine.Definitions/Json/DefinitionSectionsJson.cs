@@ -497,14 +497,52 @@ internal static class DefinitionSectionsJson
     {
         if (node is null)
         {
-            return new ChecksDef(ImmutableArray<Expectation>.Empty, ImmutableArray<NamedCondition>.Empty);
+            return new ChecksDef(ImmutableArray<Expectation>.Empty, ImmutableArray<NamedCondition>.Empty, ImmutableArray<Metric>.Empty);
         }
 
         var obj = AsObject(node, "checks", ctx);
-        CheckUnknownKeys(obj, "checks", ctx, "expect", "invariants");
+        CheckUnknownKeys(obj, "checks", ctx, "expect", "invariants", "metrics");
         return new ChecksDef(
             GetArray(obj, "expect", "checks", ctx, ReadExpectation),
-            GetArray(obj, "invariants", "checks", ctx, ReadNamedCondition));
+            GetArray(obj, "invariants", "checks", ctx, ReadNamedCondition),
+            GetArray(obj, "metrics", "checks", ctx, ReadMetric));
+    }
+
+    /// <summary>docs/engine-design/08-simulation-and-balance.md, "Metric". The known keys depend on
+    /// <c>kind</c>: a <c>tally</c>/<c>gauge</c> takes <c>value</c>/<c>reduce</c>, an <c>event</c> takes
+    /// <c>on</c>/<c>where</c>; a cross-kind field is therefore an unknown property. Reference and scope
+    /// checks (event declared, where fields present, counters exist) are semantic — see
+    /// DefinitionValidator.</summary>
+    private static Metric ReadMetric(JsonNode? node, string path, ParseContext ctx)
+    {
+        var obj = AsObject(node, path, ctx);
+        var id = GetRequiredString(obj, "id", path, ctx);
+        var kind = ReadRequiredEnum(obj, "kind", path, ctx, MetricKind.Gauge);
+        var per = ReadEnum(obj, "per", path, ctx, MetricPer.Game);
+
+        if (kind == MetricKind.Event)
+        {
+            CheckUnknownKeys(obj, path, ctx, "id", "kind", "per", "on", "where");
+            var on = GetRequiredString(obj, "on", path, ctx);
+            var where = GetOptionalRef(obj, "where", path, ctx, EventFilterJson.ReadEventFilter);
+            return new Metric(id, kind, per, MetricReduce.Last, Value: null, on, where);
+        }
+
+        CheckUnknownKeys(obj, path, ctx, "id", "kind", "per", "value", "reduce");
+        var reduceDefault = kind == MetricKind.Tally ? MetricReduce.Sum : MetricReduce.Last;
+        var reduce = ReadEnum(obj, "reduce", path, ctx, reduceDefault);
+        Expr value;
+        if (obj.TryGetPropertyValue("value", out var valueNode) && valueNode is not null)
+        {
+            value = ExprJson.ReadExpr(valueNode, $"{path}/value", ctx);
+        }
+        else
+        {
+            ctx.Error("structure.missingField", path, $"'value' is required at '{path}'.");
+            value = new ConstExpr(0);
+        }
+
+        return new Metric(id, kind, per, reduce, value, On: null, Where: null);
     }
 
     private static Expectation ReadExpectation(JsonNode? node, string path, ParseContext ctx)
@@ -539,6 +577,11 @@ internal static class DefinitionSectionsJson
             obj["invariants"] = WriteArray(c.Invariants, WriteNamedCondition);
         }
 
+        if (!c.Metrics.IsDefaultOrEmpty)
+        {
+            obj["metrics"] = WriteArray(c.Metrics, WriteMetric);
+        }
+
         return obj;
     }
 
@@ -546,6 +589,39 @@ internal static class DefinitionSectionsJson
         new() { ["id"] = e.Id, ["value"] = ExprJson.WriteExpr(e.Value), ["equals"] = e.Expected };
 
     private static JsonObject WriteNamedCondition(NamedCondition n) => new() { ["id"] = n.Id, ["holds"] = ConditionJson.WriteCondition(n.Holds) };
+
+    /// <summary>Canonical output writes only the fields that apply to the kind, so read-back
+    /// reconstructs the same Metric: a <c>tally</c>/<c>gauge</c> writes <c>value</c> and the resolved
+    /// <c>reduce</c>; an <c>event</c> writes <c>on</c> and any <c>where</c>. <c>per</c> is written only
+    /// when it is not the default <c>game</c>.</summary>
+    private static JsonObject WriteMetric(Metric m)
+    {
+        var obj = new JsonObject { ["id"] = m.Id, ["kind"] = EnumToJson(m.Kind) };
+        if (m.Per != MetricPer.Game)
+        {
+            obj["per"] = EnumToJson(m.Per);
+        }
+
+        if (m.Kind == MetricKind.Event)
+        {
+            obj["on"] = m.On ?? "";
+            if (m.Where is { } where)
+            {
+                obj["where"] = EventFilterJson.WriteEventFilter(where);
+            }
+        }
+        else
+        {
+            if (m.Value is { } value)
+            {
+                obj["value"] = ExprJson.WriteExpr(value);
+            }
+
+            obj["reduce"] = EnumToJson(m.Reduce);
+        }
+
+        return obj;
+    }
 }
 
 /// <summary>Resolves EntityDef.Extends against archetypes, which may themselves extend other

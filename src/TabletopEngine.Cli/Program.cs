@@ -26,6 +26,7 @@ internal static class Cli
             {
                 "validate" => Validate(args),
                 "simulate" => Simulate(args),
+                "balance" => Balance(args),
                 "replay" => Replay(args),
                 "play" => Play(args),
                 _ => Usage($"Unknown command '{args[0]}'."),
@@ -100,6 +101,42 @@ internal static class Cli
         }
 
         return 1;
+    }
+
+    private static int Balance(string[] args)
+    {
+        if (LoadEngine(args, out var engine) is { } failure)
+        {
+            return failure;
+        }
+
+        var games = IntFlag(args, "--games", 1_000);
+        var seed = UlongFlag(args, "--seed", 1);
+        var jobs = IntFlag(args, "--jobs", 0);
+        var only = StringFlag(args, "--only");
+        var outPath = StringFlag(args, "--out");
+
+        var options = new BalanceOptions(
+            Games: games,
+            Seed: seed,
+            OnlyMetrics: only is { } ids ? ids.Split(',').Select(s => s.Trim()).ToImmutableArray() : null,
+            KeepAllRecords: HasFlag(args, "--keep-all"),
+            MaxDegreeOfParallelism: jobs > 0 ? jobs : null);
+
+        var run = BalanceLab.Run(engine!, options);
+        var report = BalanceReport.Summarize(run, engine!.Definition);
+
+        Console.Write(report.ToText(engine.Definition.Game.Id));
+        Console.WriteLine($"  (mean game time {run.MeanGameMs:0.00} ms over {run.Games} game(s))");
+
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, report.ToJson());
+            Console.WriteLine($"wrote JSON report to {outPath}");
+        }
+
+        // CI gate: a non-empty integrity section (any faulted or invariant-broken game) fails the run.
+        return report.Integrity.IsClean ? 0 : 1;
     }
 
     private static int Replay(string[] args)
@@ -270,6 +307,8 @@ internal static class Cli
         return null;
     }
 
+    private static bool HasFlag(string[] args, string name) => Array.IndexOf(args, name) >= 0;
+
     private static int IntFlag(string[] args, string name, int fallback) =>
         StringFlag(args, name) is { } value ? int.Parse(value) : fallback;
 
@@ -294,6 +333,7 @@ internal static class Cli
         Console.Error.WriteLine("usage: tabletop <command> <gamePath> [options]");
         Console.Error.WriteLine("  validate <gamePath>");
         Console.Error.WriteLine("  simulate <gamePath> [--games N] [--seed S] [--jobs J] [--roundtrip N]");
+        Console.Error.WriteLine("  balance  <gamePath> [--games N] [--seed S] [--jobs J] [--only ids] [--out report.json] [--keep-all]");
         Console.Error.WriteLine("  replay   <gamePath> <recordPath>");
         Console.Error.WriteLine("  play     <gamePath> [--seed S] [--out recordPath]");
         return 2;
