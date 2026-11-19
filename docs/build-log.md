@@ -820,3 +820,64 @@ dotnet build TabletopEngine.slnx
 dotnet test  TabletopEngine.slnx
 dotnet run --project src/TabletopEngine.Cli -- simulate games/everdell-duo --games 5
 ```
+
+## Slice 11 (Agent D) — 2026-11-18, branch `engine/everdell`
+
+**Status: green. Everdell Duo plays end to end and all three slice-11 proofs pass.** No `src/`
+change (the action-binding unfreeze was a separate, already-landed change — see
+`docs/vocabulary-changes.md` and commit `b569544`; slice 11 is data + test only). Continues on
+`engine/everdell` after slice 10.
+
+### Build / test commands
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet test                                                                      # 214 pass
+dotnet run -c Release --project src/TabletopEngine.Cli -- simulate games/everdell-duo --games 10000
+```
+
+### Proof 1 — 10,000 random games pass every invariant
+
+`simulate games/everdell-duo --games 10000 --seed 1` → **failures: none — clean.** Every
+`InvariantChecker` rule held across all 10,000 games: no engine faults, no unexpected rejections,
+counter bounds, entity conservation, no dead ends, no view leaks, and the author
+`checks.invariants` (80 cards and 6 workers conserved). Worst action: 85 steps, 1 trigger.
+Committed regression check: `tests/EverdellDuo.Tests/FuzzTests.cs` fuzzes 1,000 games as part of
+`dotnet test` (the full 10,000 is the CLI run above).
+
+### Proof 2 — MEAN GAME TIME (the balance feature depends on this number)
+
+**Mean game time: 330.60 ms/game** at 10,000 games (goal 10.00 ms — reported, not enforced, per
+07-build-order.md design-call #6). This is ~33× the goal. The hot path is the payment solver:
+`canPay` runs for every `playCard` candidate during `LegalActions`, and `CostSolver` is brute force
+(flagged in the slice-6 log as "revisit if Everdell fuzz slow"). An Everdell game is ~170–190
+actions. **The balance feature (08, slices 13–16) should budget against ~330 ms/game, or profile the
+cost solver first** — e.g. 10,000 balance games ≈ 55 min single-core, ~5.5 min across 10 cores.
+
+### Proof 3 — golden master (one recorded competitive game)
+
+`tests/EverdellDuo.Tests/golden.record.json` — a full competitive game (seed 20261118, 170 actions,
+final score **tortoise 17 – hare 10**) recorded with a checkpoint after every action (170
+checkpoints). `GoldenMasterTests`:
+- `TheCommittedGoldenGameReplaysToItsCheckpointsAndFinalHash` — replays the committed record with
+  **no divergence** (every per-action checkpoint and the full byte stream match) and the final-state
+  hash equals the pinned `5496c3af38d646e2bd1f367e38fc418065c8b2fdb7f2feed1ee793ea83715947`.
+- `TheGoldenRecordReproducesFromItsSeed` — a fresh `Simulator.Play` of the same seed (with
+  `RoundTripEvery: 1`, serialize-and-reload every action) is byte-identical to the committed record.
+
+The golden record lives in the **test** project, not `games/everdell-duo/` — the loader reads every
+`*.json` under a game folder recursively, so a record file there would be parsed as a (broken)
+definition and fail `validate`. (Learned the hard way; `validate` is clean with it moved out.)
+
+### Everdell Duo status on `engine/everdell`
+
+**Content-complete and fully playable.** The definition validates, a full game plays to a scored
+result, 10,000 fuzzed games are invariant-clean, and the golden master is pinned. Everdell Duo is
+done for the purposes of slices 10–11.
+
+**One honest caveat (slice-10 carryover, not a slice-11 item):** the per-card / Farm / River / Event
+*scenario* suite and the "each card's nodes reached" coverage proof from slice 10 were never
+authored (slice 10 was blocked on the engine gap, then handed off). The 10,000-game fuzz leaves **12
+nodes unreached** — all trigger effects that random play rarely fires (clocktower's farm-retrigger,
+diplomat / gazette / masterBuilder / shopkeeper / skyBridge / stargazer `cardPlayed` triggers). These
+would be covered by the slice-10 scenarios. Flagging so it is not mistaken for full node coverage.
