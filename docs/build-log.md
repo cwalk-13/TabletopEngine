@@ -882,6 +882,102 @@ nodes unreached** — all trigger effects that random play rarely fires (clockto
 diplomat / gazette / masterBuilder / shopkeeper / skyBridge / stargazer `cardPlayed` triggers). These
 would be covered by the slice-10 scenarios. Flagging so it is not mistaken for full node coverage.
 
+## Slice 12 gate (Agent E) — 2026-11-18, branch `engine/gate`
+
+**Status: THE GATE PASSES CLEAN. A full second game — Crazy Eights for three seats — was authored
+as definition files only, with ZERO engine changes. No `src/` file was touched.** Branched off
+`engine/everdell` (the frozen engine, after Everdell Duo + the slice-11 proofs). This closes the
+anti-drift criterion (07-build-order.md, "Anti-drift criterion"): the vocabulary Everdell shaped is
+general, not Everdell-shaped.
+
+### Build / test commands
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet run    --project src/TabletopEngine.Cli -- validate games/crazy-eights
+dotnet run -c Release --project src/TabletopEngine.Cli -- simulate games/crazy-eights --games 10000 --seed 1
+dotnet build TabletopEngine.slnx -c Release          # 0 warnings (warnings-as-errors)
+dotnet test  TabletopEngine.slnx -c Release          # 216 pass
+```
+
+### The game (data only, under `games/crazy-eights/`)
+
+Base Crazy Eights, three seats `a`/`b`/`c`. Four files: `game.json` (game, the `calledSuit` counter,
+three zones, the `myPlayable` selector, flow, scoring, checks), `entities.json` (the 52-card deck,
+generated — suit 1–4 = clubs/diamonds/hearts/spades, rank 1–13 with 8 wild; props `suit`/`rank`/
+`label`), `actions.json` (`play`, `draw`), `setup.json`. It stresses exactly what Everdell does not:
+three players, a hand as the whole game, legality from matching the discard top, a wild card that
+names a suit, reshuffling the discard into the stock, and ending the instant a hand empties.
+
+### The two pressure points the doc predicted — both handled in data
+
+- **`$opponent` is meaningless at three seats.** Nothing in the definition uses `$opponent` /
+  `opponentOf`; seats are named, and base Crazy Eights needs no targeted-opponent effect at all
+  (three-player interaction is turn rotation around one shared discard). `grep` confirms no
+  `$opponent` in `games/crazy-eights/`.
+- **"The suit currently called" cannot be a prop** (props are fixed). It is the game counter
+  `calledSuit` (0 = none, 1–4 = the suit). Every `play` sets it — to the played card's own `suit`, or,
+  when the card is an 8, to the suit the player names with `chooseNumber 1..4`. Rank-matching still
+  reads the literal discard top via `{ "the": { "zone": "discard", "top": 1 } }` (the single-entity
+  `EntityRef.The` form), so only the called suit needed modelling as state.
+
+### Vocabulary that this game exercises (all already in the frozen engine)
+
+- **Legality from matching a pile top.** A named selector `myPlayable` = cards in `hand:$you` that are
+  an 8, OR match `calledSuit`, OR match the discard top's rank. It binds the `play` param (so two
+  different playable cards are two legal `play` actions — per-param candidate binding, the post-freeze
+  action-layer change) and, negated, forces `draw` (`require: not exists myPlayable`). So every turn
+  offers exactly one action kind and never an empty set.
+- **Wild + named suit:** `chooseNumber 1..4` inside the `play` effect, then `set game calledSuit`.
+- **Reshuffle:** when `stock` is empty, `draw` moves `discard` minus its top
+  (`"not": { "the": { "zone": "discard", "top": 1 } }`) into `stock` and `shuffle`s, then draws one.
+- **End the instant a hand empties:** `flow.endWhen` on `count(hand:a|b|c) == 0`, not a turn count.
+- **Winner by fewest cards:** `scoring.winner: "lowest"` over `count(hand:$you)` — the seat that went
+  out holds zero.
+- Visibility mirrors High Card (hidden `stock`, `owner` hands, public `discard`): leak-free by
+  construction, and the fuzz view-leak invariant confirms it.
+
+### Design decisions (definition-only; none forced an engine change)
+
+- **Draw-one-then-pass variant.** You draw only when you cannot play, draw a single card, and the turn
+  ends. This keeps a legal action available every turn (no dead end) and guarantees termination: a
+  permanent all-players-stalled state is unreachable, because the four wild 8s always leave some holder
+  able to play (if the stock and all-but-one discard are exhausted, ≥3 eights are necessarily in hands).
+- **Fewest-cards scoring** rather than pip-count (8 = 50). One line, `winner: lowest`. Pip-count is a
+  richer variant but needs a rank→points table; not needed to prove the gate.
+
+### Proof
+
+- **Validate:** `validate games/crazy-eights` → *OK — 2 action(s), 52 entity def(s)*.
+- **Fuzz:** `simulate --games 10000` at seeds 1, 2 and 42 (**30,000 random games**) — every one
+  **clean**: no engine faults, no unexpected rejections, counter bounds held, 52 cards conserved, no
+  dead ends, no view leaks, and the author `checks.invariants` held. **nodes unreached: 0** — random
+  play reaches every effect node (fuller coverage than Everdell's 12-unreached fuzz). Mean game time
+  **~12.8 ms/game** (worst action 14 steps, 0 triggers).
+- **Source scan (anti-drift):** no game identifier (`crazy-eights`, `calledSuit`, `myPlayable`,
+  `c<suit>r<rank>`) appears anywhere under `src/`; `git diff` vs `engine/everdell` touches **no `src/`
+  file**. The change set is `games/crazy-eights/` + the new `tests/CrazyEights.Tests/` project (and the
+  one line adding it to `TabletopEngine.slnx`).
+- **Build + test:** `dotnet build -c Release` 0 warnings; `dotnet test -c Release` **216 pass**
+  (Definitions 108, Core 95, Testing 7, EverdellDuo 4, **CrazyEights 2 — new**).
+
+### Public surface added
+
+None in `src/` — the engine is untouched. New: `games/crazy-eights/` (4 files) and
+`tests/CrazyEights.Tests/` (`CrazyEights.Tests.csproj`, `CrazyEightsGame.cs` loader, `GateTests.cs` —
+`DefinitionValidates` and `RandomGamesPassEveryInvariant`, the latter fuzzing 2,000 games and
+asserting full node coverage), added to `TabletopEngine.slnx` under `/tests/`. The committed fuzz is
+the CI-enforced form of the 30,000-game CLI run above (mirrors `tests/EverdellDuo.Tests/FuzzTests.cs`).
+
+### Notes / non-gaps
+
+- `checks.expect` (`deckSize == 52`) is authored but still not evaluated by `validate` (the open
+  slice-0–2 / slice-10 gap). The 52-card conservation is instead enforced dynamically by
+  `checks.invariants` and the built-in fuzz conservation check, which did hold across all 30,000 games.
+- No engine gap was exposed, so **nothing is added to `docs/vocabulary-changes.md`** — the gate
+  criterion is met with one game, going through clean.
+
+
 ## Slice 13 (Agent F) — 2026-11-18, branch `engine/balance`
 
 **Status: green.** First slice of the balance feature (`08-simulation-and-balance.md`). Build + tests

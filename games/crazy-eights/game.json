@@ -1,0 +1,65 @@
+{
+  // Crazy Eights for three seats — the slice-12 anti-drift gate game.
+  // docs/engine-design/07-build-order.md, "Anti-drift criterion". Nothing here is
+  // Everdell-shaped: three players (not two, so no $opponent), a hand as the whole
+  // game, legality from matching the discard top, a wild 8 that names a suit,
+  // reshuffling the discard into the stock, and the game ending the instant a hand
+  // empties (not after a fixed number of turns).
+  "game": { "id": "crazy-eights", "name": "Crazy Eights", "version": "1.0.0", "schema": 1, "seats": ["a", "b", "c"], "kinds": ["card"] },
+
+  // The suit currently in force. Props are fixed, so the called suit cannot be a
+  // prop (07-build-order.md flags exactly this): it is a game counter. 0 before the
+  // first flip; 1=clubs 2=diamonds 3=hearts 4=spades after. Public — everyone sees it.
+  "counters": [ { "id": "calledSuit", "scope": "game", "min": 0, "max": 4, "start": 0, "visibility": "public" } ],
+
+  "zones": [
+    { "id": "stock",   "layout": "stack", "visibility": "hidden" },
+    { "id": "discard", "layout": "stack", "visibility": "public" },
+    { "id": "hand",    "per": "player",   "layout": "list", "visibility": "owner" }
+  ],
+
+  "selectors": {
+    // The cards in the actor's hand that may be played right now: an 8 (always
+    // wild), or a card matching the called suit, or a card matching the rank of the
+    // discard top. `$you` is the actor and `$it` each candidate at the use site —
+    // used both to bind the `play` param and to test whether `draw` is forced.
+    "myPlayable": {
+      "zone": "hand:$you",
+      "if": { "any": [
+        { "eq": [ { "prop": "rank", "of": "$it" }, 8 ] },
+        { "eq": [ { "prop": "suit", "of": "$it" }, { "counter": "calledSuit", "of": "game" } ] },
+        { "eq": [ { "prop": "rank", "of": "$it" }, { "prop": "rank", "of": { "the": { "zone": "discard", "top": 1 } } } ] }
+      ] }
+    }
+  },
+
+  // The hand ends the moment any seat's hand is empty. One phase, seats rotate a,b,c.
+  "flow": {
+    "start": "play",
+    "endWhen": [
+      { "eq": [ { "count": { "zone": "hand:a" } }, 0 ] },
+      { "eq": [ { "count": { "zone": "hand:b" } }, 0 ] },
+      { "eq": [ { "count": { "zone": "hand:c" } }, 0 ] }
+    ],
+    "phases": [ { "id": "play", "turns": { "first": "a" } } ]
+  },
+
+  // Fewest cards left wins — the seat that went out holds zero.
+  "scoring": {
+    "lines": [ { "id": "cardsLeft", "value": { "count": { "zone": "hand:$you" } } } ],
+    "winner": "lowest"
+  },
+
+  "checks": {
+    "expect": [
+      { "id": "deckSize", "value": { "count": { "kind": "card" } }, "equals": 52 }
+    ],
+    "invariants": [
+      { "id": "cardsConserved", "holds": { "eq": [ { "count": { "kind": "card" } }, 52 ] } },
+      { "id": "calledSuitInRange", "holds": { "all": [
+        { "gte": [ { "counter": "calledSuit", "of": "game" }, 0 ] },
+        { "lte": [ { "counter": "calledSuit", "of": "game" }, 4 ] }
+      ] } }
+    ]
+  }
+}
