@@ -240,8 +240,10 @@ public static class Simulator
     }
 
     /// <summary>A 64-bit per-game seed from the master seed and the game index, so each game is
-    /// independent and reproducible in isolation from its index alone.</summary>
-    private static ulong DeriveGameSeed(ulong masterSeed, int index)
+    /// independent and reproducible in isolation from its index alone. Internal so BalanceLab derives
+    /// the identical per-game seeds and therefore plays the identical games (docs/engine-design/08,
+    /// "the same loop carrying a richer payload").</summary>
+    internal static ulong DeriveGameSeed(ulong masterSeed, int index)
     {
         var rng = Pcg32.Seed(masterSeed, (ulong)index);
         (rng, var hi) = Pcg32.Next(rng);
@@ -250,8 +252,8 @@ public static class Simulator
     }
 
     /// <summary>One uniform-random agent per seat, each on its own PCG stream, all separate from the
-    /// game RNG's stream.</summary>
-    private static Func<PlayerId, IAgent> BuildAgents(GameEngine engine, ulong gameSeed)
+    /// game RNG's stream. Internal so BalanceLab builds the identical per-game agents as Fuzz.</summary>
+    internal static Func<PlayerId, IAgent> BuildAgents(GameEngine engine, ulong gameSeed)
     {
         var seats = engine.Definition.Game.Seats;
         var map = ImmutableSortedDictionary.CreateBuilder<PlayerId, IAgent>();

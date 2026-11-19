@@ -971,3 +971,102 @@ set (it would be a built-in). The other five Everdell example metrics are the de
   `where` on an engine-event metric is parsed but its fields are not checked.
 - **No `checks.flags` block.** Per open-call #2, outlier-flagging thresholds stay `BalanceOptions`
   fields (slice 15), not definition data.
+
+## Slice 14 (Agent F) — 2026-11-19, branch `engine/balance`
+
+**Status: green.** Second slice of the balance feature (`08-simulation-and-balance.md`): the collectors
+and the `BalanceLab` run loop. Build + tests green in Debug **and** Release, 0 warnings. Full suite
+**230 pass** (Testing **11 — +4 new**, EverdellDuo **5 — +1 new**, Definitions 119, Core 95). **Out of
+core:** the work is in `src/TabletopEngine.Testing` and the test projects; the only touch to another
+`src/` file is making two existing `Simulator` helpers `internal` (no public-surface or behaviour
+change). No `src/Core`, no `src/Definitions`; the engine stays frozen. Earlier tests all still pass.
+
+This slice is **collection + the run loop — not yet the report.** `BalanceLab.Run` returns the raw rows;
+the `BalanceReport` aggregation (intervals, percentiles, score composition, coverage rollup, flagging),
+its JSON/text rendering and the `balance` CLI command are slice 15.
+
+### Build / test commands
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet build TabletopEngine.slnx            # warnings-as-errors; also -c Release
+dotnet test  tests/TabletopEngine.Testing.Tests/TabletopEngine.Testing.Tests.csproj
+dotnet test  TabletopEngine.slnx            # full suite, no regressions
+```
+
+### Public surface added (all in `TabletopEngine.Testing`)
+
+- `BalanceLab.Run(GameEngine, BalanceOptions, Func<PlayerId, IAgent>? = null) → BalanceRun` — plays
+  `Games` seeded games and returns one row per game plus coverage and retained reproductions. It is
+  `Simulator.Fuzz` with observers attached: it reuses `Simulator.DeriveGameSeed`/`BuildAgents` (now
+  `internal`) so it plays the **identical** games, runs the same `InvariantChecker` every step, and
+  fans out with the same `Parallel.For` + per-worker-accumulator shape.
+- Records: `BalanceOptions(Games, Seed, Sim?, OnlyMetrics?, KeepAllRecords, MaxFlaggedRecords,
+  MaxDegreeOfParallelism?)`; `GameOutcome` (the flat per-game row — index/seed, winners, winner seat,
+  per-seat totals and score-line breakdown, turns, actions, end phase, status, failure code, and the
+  declared-metric values); `enum OutcomeStatus { Ok, Faulted, InvariantBroken }`; `FlaggedGame`
+  (a retained record + reason/index/seed); `BalanceCoverage` (node paths + summed hits);
+  `BalanceRun` (rows sorted by index, flagged records, coverage, worst step/trigger counts, mean ms).
+- Internal: `ICollector` (OnStep/OnEnd/Value + an Id key) and the collectors — `TallyCollector`,
+  `GaugeCollector`, `EventCollector`, built by `MetricCollectors` (per-game metric → one collector
+  keyed `id`; per-seat → one per seat keyed `id:<seat>`; `OnlyMetrics` restricts the set).
+
+### How it works, and the calls that needed resolving
+
+- **Built-in fields are computed directly** from the final `GameResult` and state (winners, winner
+  seat, per-seat totals, the `ScoreSheet` line breakdown, end phase), plus an action counter and a
+  `turnBegan`-event counter for length. These are the engine-general "collectors" — no declaration.
+- **Node coverage is a run-level aggregate**, exactly as `Fuzz` does it: each worker counts node hits
+  across its games into its own `RunTrace`, merged under a lock. It is not a per-game `ICollector`
+  (the rows stay small); `BalanceRun.Coverage` carries the summed hits parallel to the node paths, and
+  slice 15 rolls it up to never-reached/per-card.
+- **Declared metrics evaluate through the engine's own `Evaluator`** (`Eval` for a tally/gauge value,
+  `MatchesEventFilter` for an event) under `EvalEnv.ForPlayer(seat)`, so `$you` binds to a per-seat
+  metric's seat and the card language needs no re-implementation. A tally folds per step with its
+  `reduce`; a gauge evaluates once at `OnEnd`; an event counts matching emissions per step.
+- **Event `where` is retyped against the event's declared field types before matching.** The definition
+  parser leaves a bare string in `FieldMatch.Text` (ambiguous), and the frozen engine's matcher
+  compares it literally — so `where: { player: "$you" }` would compare the event's seat id to the
+  literal "$you" and never match. (This is the same deferred "resolve against the declared type" gap
+  that keeps Everdell's own `player: $you` triggers in the slice-11 "rarely fired" list.) The collector
+  resolves each `where` field against the event's `FieldType` (player→PlayerRef, zone→ZoneRef,
+  entity→Target), so the engine's matcher then resolves `$you` to the seat — making the doc's
+  `cardsPlayedBySeat` per-seat example work as intended. Out-of-core; **no engine change**.
+- **Agents.** `agents` defaults to one uniform-random agent per seat, re-seeded per game exactly as
+  `Fuzz`. A supplied factory is used as given; proper per-game seeding of custom agents is slice 16
+  (the proof uses only the default).
+- **Integrity/retention.** Every game yields a row with a `Status`. A faulted or invariant-broken game
+  is retained as a `FlaggedGame` (reason + record) up to `MaxFlaggedRecords`, off above the cap unless
+  `KeepAllRecords` — so a clean 10k run keeps nothing. Outlier-threshold flagging is slice 15.
+- **Return type `BalanceRun`, not `BalanceReport`.** Slice 14 produces the rows + coverage + retained
+  records; slice 15 aggregates that into the interpretable `BalanceReport` and renders/CLI-wires it.
+
+### The proofs (row 14 of 08's build-order table)
+
+- **Hand-computed metrics match** (`tests/TabletopEngine.Testing.Tests/BalanceLabTests.cs`): a
+  deterministic fixture (`scorerace` — one legal action per turn, so play is forced a,b,a,b,a and a
+  wins 3–2 in 5 actions) exercises all three kinds and each `reduce`, and every value matches the hand
+  computation: `scores`=5, `scoresBySeat` a=3/b=2, `finalScore` a=3/b=2, `totalScore`=5,
+  `cumulative`(sum)=15, `peakScore`(max) a=3/b=2. Plus `OnlyMetrics` restricts the set.
+- **Parallel == serial**: pig with four metrics injected, 400 varied games — the whole run at
+  `MaxDegreeOfParallelism=1` equals the run at 8: every flattened row (including its varying metric
+  values), the summed coverage, and the worst step/trigger counts are identical. A rerun is byte-stable.
+- **10,000 Everdell games, no added faults over slice 11**: committed `tests/EverdellDuo.Tests/
+  BalanceTests.cs` runs 1,000 games (the same seeds FuzzTests proves invariant-clean) — every row OK,
+  nothing flagged, both seats win some games, and the built-in fields populate every row. The headline
+  10,000-game run (`--games 10000 --seed 1`) is clean — **0 faults, 0 invariant breaks, 0 flagged** —
+  at ~535 ms/game (CPU) and ~173 actions/game, and already shows the seat-advantage signal the report
+  is for: hare 5,117 / tortoise 4,882 / 1 draw (a mild first-seat edge under random play). The run took
+  ~9 min; the committed test keeps 1,000, matching the FuzzTests cadence.
+
+### Known gaps / deferred (out-of-core, additive)
+
+- **`BalanceReport`, aggregation, JSON/text rendering and the `balance` CLI command** are slice 15
+  (with the CI exit code on a non-empty integrity section).
+- **Non-random agents** (`--agent greedy/weighted`) and proper per-game seeding of a supplied agent
+  factory are slice 16.
+- **Flagged-record retention is capped only after the global merge**; a per-worker soft cap is a
+  slice-15 memory refinement (moot while runs are clean).
+- **`where` retyping covers player/zone/entity fields**; a counter/text field stays a literal match
+  (as declared). Engine events still have no payload schema here, so their `where` is matched as
+  written.
