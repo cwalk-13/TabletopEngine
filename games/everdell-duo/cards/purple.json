@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "bank": { "extends": ["construction", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "twig": 1, "resin": 2, "pebble": 2 } },
+      "values": { "bonus": { "div": [ { "counter": "point", "of": "$you" }, 3 ] } } },
+
+    "castle": { "extends": ["construction", "prosperity"], "props": { "points": 3 },
+      "cost": { "counters": { "twig": 2, "resin": 3, "pebble": 3 } },
+      "values": { "bonus": { "count": { "zone": "city:$you", "where": { "type": "construction" } } } } },
+
+    "everTree": { "extends": ["construction", "prosperity"], "props": { "points": 6 },
+      "cost": { "counters": { "twig": 4, "resin": 3, "pebble": 3 } },
+      "values": { "bonus": { "mul": [2, { "count": { "zone": "city:$you", "where": { "color": "purple" } } }] } } },
+
+    "hallOfRecords": { "extends": ["construction", "prosperity"], "props": { "points": 3 },
+      "cost": { "counters": { "twig": 1, "resin": 2, "pebble": 1 } },
+      "values": { "bonus": { "count": { "zone": "city:$you", "where": { "color": "blue" } } } } },
+
+    "hiddenSpring": { "extends": ["construction", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "pebble": 3 } },
+      "values": { "bonus": { "mul": [2, { "count": { "zone": "city:$you", "where": { "color": "tan" } } }] } } },
+
+    "palace": { "extends": ["construction", "prosperity"], "props": { "points": 4 },
+      "cost": { "counters": { "twig": 2, "resin": 2, "pebble": 3 } },
+      "values": { "bonus": { "mul": [2, { "groups": { "zone": "city:$you" }, "by": "color", "min": 3 }] } } },
+
+    "theater": { "extends": ["construction", "prosperity"], "props": { "points": 1 },
+      "cost": { "counters": { "twig": 3, "resin": 2 } },
+      "values": { "bonus": { "mul": [2, { "add": [
+          { "counter": "occupiedToken", "of": "$you" },
+          { "sum": { "zone": "city:$you" }, "each": { "counter": "occupied", "of": "$it" } } ] }] } } },
+
+    "architect": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 4 } },
+      "values": { "bonus": { "mul": [2, { "counterTypes": "resource", "of": "$you" }] } } },
+
+    "bard": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 4 } },
+      "values": { "bonus": { "mul": [2, { "count": { "zone": "city:$you", "where": { "color": "red" } } }] } } },
+
+    "chancellor": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 5 } },
+      "values": { "bonus": { "min": [
+          { "count": { "zone": "city:$you", "where": { "type": "construction" } } },
+          { "count": { "zone": "city:$you", "where": { "type": "critter" } } } ] } } },
+
+    "harvester": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 3 } },
+      "values": { "bonus": { "count": { "zone": "city:$you", "where": { "color": "green" } } } } },
+
+    "historian": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 4 } },
+      "values": { "bonus": { "count": { "zone": "hand:$you" } } } },
+
+    "king": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 7 } },
+      "values": { "bonus": { "mul": [2, { "count": { "zone": "achieved:$you" } }] } } },
+
+    "queen": { "extends": ["critter", "prosperity"], "props": { "points": 2 },
+      "cost": { "counters": { "berry": 6 } },
+      "values": { "bonus": { "count": { "zone": "city:$you", "where": { "type": "critter" } } } } }
+  }
+}

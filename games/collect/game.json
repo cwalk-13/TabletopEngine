@@ -1,0 +1,65 @@
+{
+  "game": { "id": "collect", "name": "Collect", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": ["gem"] },
+
+  "counters": [ { "id": "points", "scope": "player", "start": 0 } ],
+
+  "zones": [
+    { "id": "pool", "layout": "list" },
+    { "id": "stash", "per": "player", "layout": "list", "visibility": "public" }
+  ],
+
+  "entities": {
+    "gem1": { "kind": "gem", "props": { "value": 1 } },
+    "gem2": { "kind": "gem", "props": { "value": 2 } },
+    "gem3": { "kind": "gem", "props": { "value": 3 } },
+    "gem4": { "kind": "gem", "props": { "value": 4 } }
+  },
+
+  "actions": [
+    {
+      "id": "take",
+      "slot": "main",
+      "require": { "exists": { "zone": "pool" } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "chooseEntity", "from": { "zone": "pool" }, "min": 1, "max": 2, "bind": "g" },
+          { "op": "move", "what": "$g", "to": { "zone": "stash", "of": "$you" } },
+          {
+            "op": "may",
+            "effect": {
+              "op": "chooseBranch",
+              "options": [
+                { "id": "one", "effect": { "op": "gain", "counter": "points", "amount": 1 } },
+                { "id": "two", "effect": { "op": "gain", "counter": "points", "amount": 2 } }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+
+  "setup": {
+    "components": [ { "zone": "pool", "kind": "gem", "count": 2 } ],
+    "steps": [ { "op": "shuffle", "zone": "pool" } ]
+  },
+
+  "flow": { "start": "play", "phases": [ { "id": "play", "turns": { "first": "a" } } ] },
+
+  "scoring": {
+    "lines": [
+      { "id": "gems", "value": { "sum": { "zone": { "zone": "stash", "of": "$you" } }, "each": { "prop": "value", "of": "$it" } } },
+      { "id": "bonus", "value": { "counter": "points", "of": "$you" } }
+    ]
+  },
+
+  "checks": {
+    "invariants": [
+      { "id": "gemsConserved", "holds": { "eq": [
+        { "count": { "anyOf": [ { "zone": "pool" }, { "zone": { "zone": "stash", "of": "a" } }, { "zone": { "zone": "stash", "of": "b" } } ] } },
+        8
+      ] } }
+    ]
+  }
+}

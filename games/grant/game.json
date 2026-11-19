@@ -1,0 +1,110 @@
+{
+  "game": { "id": "grant", "name": "Grant", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": ["spot", "card"] },
+
+  "counters": [ { "id": "points", "scope": "player", "start": 0 } ],
+
+  "zones": [
+    { "id": "board", "active": true, "visibility": "public" },
+    { "id": "stock", "active": true, "visibility": "hidden" },
+    { "id": "town",  "active": true, "visibility": "public" },
+    { "id": "done",  "visibility": "public" }
+  ],
+
+  "entities": {
+    "spotA":  { "kind": "spot", "props": { "value": 1 } },
+    "spotB":  { "kind": "spot", "props": { "value": 2 } },
+    "leaf":   { "kind": "card", "props": { "value": 1 } },
+    "bridge": {
+      "kind": "card",
+      "abilities": [
+        { "type": "action", "action": {
+          "id": "cross",
+          "slot": "main",
+          "effect": { "op": "gain", "counter": "points", "amount": 1, "to": "$you" }
+        } }
+      ]
+    }
+  },
+
+  "actions": [
+    {
+      "id": "place",
+      "slot": "main",
+      "params": { "space": { "zone": "board" } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "move", "what": "$space", "to": { "zone": "done" } },
+          { "op": "gain", "counter": "points", "amount": 1, "to": "$you" }
+        ]
+      }
+    },
+    {
+      "id": "placeHigh",
+      "slot": "main",
+      "params": { "space": { "zone": "board" } },
+      "require": { "gte": [ { "prop": "value", "of": "$space" }, 2 ] },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "move", "what": "$space", "to": { "zone": "done" } },
+          { "op": "gain", "counter": "points", "amount": 2, "to": "$you" }
+        ]
+      }
+    },
+    {
+      "id": "play",
+      "slot": "main",
+      "params": { "card": { "zone": "stock" } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "move", "what": "$card", "to": { "zone": "done" } },
+          { "op": "gain", "counter": "points", "amount": 1, "to": "$you" }
+        ]
+      }
+    },
+    {
+      "id": "pair",
+      "slot": "main",
+      "params": {
+        "first":  { "zone": "board" },
+        "second": { "zone": "board", "if": { "not": { "eq": [ { "prop": "value", "of": "$it" }, { "prop": "value", "of": "$first" } ] } } }
+      },
+      "effect": { "op": "gain", "counter": "points", "amount": 1, "to": "$you" }
+    }
+  ],
+
+  "setup": {
+    "components": [
+      { "def": "spotA",  "zone": "board", "count": 1 },
+      { "def": "spotB",  "zone": "board", "count": 1 },
+      { "def": "leaf",   "zone": "stock", "count": 2 },
+      { "def": "bridge", "zone": "town",  "count": 1 }
+    ]
+  },
+
+  "flow": {
+    "start": "round",
+    "endWhen": [
+      { "any": [
+        { "gte": [ { "counter": "points", "of": "a" }, 3 ] },
+        { "gte": [ { "counter": "points", "of": "b" }, 3 ] }
+      ] }
+    ],
+    "phases": [ { "id": "round", "turns": { "first": "a" } } ]
+  },
+
+  "scoring": { "lines": [ { "id": "points", "value": { "counter": "points", "of": "$you" } } ] },
+
+  "checks": {
+    "invariants": [
+      { "id": "spotsConserved", "holds": { "eq": [ { "count": { "kind": "spot" } }, 2 ] } },
+      { "id": "cardsConserved", "holds": { "eq": [ { "count": { "kind": "card" } }, 3 ] } },
+      { "id": "pointsNonNegative", "holds": { "all": [
+        { "gte": [ { "counter": "points", "of": "a" }, 0 ] },
+        { "gte": [ { "counter": "points", "of": "b" }, 0 ] }
+      ] } }
+    ]
+  }
+}

@@ -25,13 +25,19 @@ internal static class EntityIdFormat
 {
     public static string Format(EntityId id) => "e" + id.Value.ToString(CultureInfo.InvariantCulture);
 
-    public static EntityId Parse(string text)
+    public static EntityId Parse(string text) =>
+        TryParse(text, out var id) ? id : throw new FormatException($"'{text}' is not a valid entity id; expected \"eN\".");
+
+    public static bool TryParse(string text, out EntityId id)
     {
-        if (text.Length < 2 || text[0] != 'e' || !int.TryParse(text.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+        if (text.Length >= 2 && text[0] == 'e' &&
+            int.TryParse(text.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var value))
         {
-            throw new FormatException($"'{text}' is not a valid entity id; expected \"eN\".");
+            id = new EntityId(value);
+            return true;
         }
 
-        return new EntityId(value);
+        id = default;
+        return false;
     }
 }

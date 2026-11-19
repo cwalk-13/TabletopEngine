@@ -26,6 +26,12 @@ public static class GameJson
 
     public static string Hash(GameState state) => Convert.ToHexStringLower(SHA256.HashData(CanonicalBytes(state)));
 
+    public static string WriteRecord(GameRecord record) => JsonSerializer.Serialize(record, PrettyOptions);
+
+    public static GameRecord ReadRecord(string json) =>
+        JsonSerializer.Deserialize<GameRecord>(json, PrettyOptions)
+        ?? throw new JsonException("The JSON document was \"null\".");
+
     private static JsonSerializerOptions BuildOptions(bool writeIndented)
     {
         var options = new JsonSerializerOptions

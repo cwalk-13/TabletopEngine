@@ -1,0 +1,88 @@
+{
+  "game": { "id": "high-card", "name": "High Card", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": ["card"] },
+
+  "zones": [
+    { "id": "deck", "layout": "stack", "visibility": "hidden" },
+    { "id": "hand", "per": "player", "layout": "list", "visibility": "owner" },
+    { "id": "played", "per": "player", "layout": "list", "visibility": "public" }
+  ],
+
+  "entities": {
+    "card1": { "kind": "card", "props": { "rank": 1 } },
+    "card2": { "kind": "card", "props": { "rank": 2 } },
+    "card3": { "kind": "card", "props": { "rank": 3 } },
+    "card4": { "kind": "card", "props": { "rank": 4 } },
+    "card5": { "kind": "card", "props": { "rank": 5 } },
+    "card6": { "kind": "card", "props": { "rank": 6 } }
+  },
+
+  "actions": [
+    {
+      "id": "reveal",
+      "slot": "main",
+      "require": { "exists": { "zone": { "zone": "hand", "of": "$you" } } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          {
+            "op": "chooseNumber",
+            "min": 1,
+            "max": { "min": [2, { "count": { "zone": { "zone": "hand", "of": "$you" } } }] },
+            "bind": "n"
+          },
+          {
+            "op": "repeat",
+            "times": { "var": "n" },
+            "effect": {
+              "op": "seq",
+              "steps": [
+                { "op": "move", "what": { "zone": { "zone": "hand", "of": "$you" }, "top": 1 }, "to": { "zone": "played", "of": "$you" }, "bind": "c" },
+                { "op": "reveal", "what": "$c" }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+
+  "setup": {
+    "components": [ { "zone": "deck", "kind": "card", "count": 2 } ],
+    "steps": [
+      { "op": "shuffle", "zone": "deck" },
+      {
+        "op": "repeat",
+        "times": 6,
+        "effect": {
+          "op": "forEach",
+          "over": "players",
+          "bind": "p",
+          "effect": { "op": "move", "what": { "zone": "deck", "top": 1 }, "to": { "zone": "hand", "of": "$p" } }
+        }
+      }
+    ]
+  },
+
+  "flow": { "start": "play", "phases": [ { "id": "play", "turns": { "first": "a" } } ] },
+
+  "scoring": {
+    "lines": [
+      { "id": "rank", "value": { "sum": { "zone": { "zone": "played", "of": "$you" } }, "each": { "prop": "rank", "of": "$it" } } }
+    ]
+  },
+
+  "checks": {
+    "invariants": [
+      { "id": "cardsConserved", "holds": { "eq": [
+        { "count": { "anyOf": [
+          { "zone": "deck" },
+          { "zone": { "zone": "hand", "of": "a" } },
+          { "zone": { "zone": "hand", "of": "b" } },
+          { "zone": { "zone": "played", "of": "a" } },
+          { "zone": { "zone": "played", "of": "b" } }
+        ] } },
+        12
+      ] } }
+    ]
+  }
+}

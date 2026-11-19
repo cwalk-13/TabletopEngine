@@ -1,0 +1,38 @@
+{
+  "archetypes": {
+    "construction": { "kind": "card", "props": { "type": "construction" } },
+
+    "critter": { "kind": "card", "props": { "type": "critter" },
+      "abilities": [
+        { "type": "costModifier", "id": "occupied",
+          "require": { "exists": { "ref": "occupiable" } },
+          "change": { "type": "replace", "with": { "counters": { "occupiedToken": 1 } } },
+          "onUse": { "op": "seq", "steps": [
+            { "op": "chooseEntity", "from": { "ref": "occupiable" }, "bind": "home" },
+            { "op": "gain", "to": "$home", "counter": "occupied" } ] } } ] },
+
+    "production": { "props": { "color": "green" },
+      "abilities": [
+        { "type": "named", "name": "onPlay",
+          "effect": { "op": "invoke", "target": "$this", "ability": "production" } } ] },
+    "traveler":    { "props": { "color": "tan" } },
+    "destination": { "props": { "color": "red" } },
+    "governance":  { "props": { "color": "blue" } },
+    "prosperity":  { "props": { "color": "purple" } },
+
+    "eventSpace": { "kind": "space", "props": { "area": "event" },
+      "conditions": {
+        "canVisit": { "holds": "requirement", "of": { "the": { "kind": "eventTile", "hostedBy": "$this" } } } },
+      "abilities": [
+        { "type": "named", "name": "visit", "effect": { "op": "seq", "steps": [
+            { "op": "let", "bind": "tile", "entities": { "kind": "eventTile", "hostedBy": "$this" } },
+            { "op": "move", "what": "$tile", "to": "achieved:$you" },
+            { "op": "emit", "event": "eventAchieved", "with": { "player": "$you", "tile": "$tile" } },
+            { "op": "invoke", "target": "$this", "ability": "reward" } ] } } ] },
+
+    "riverSpace": { "kind": "space", "props": { "area": "river" },
+      "abilities": [
+        { "type": "named", "name": "visit",
+          "effect": { "op": "invoke", "target": { "the": { "kind": "riverTile", "hostedBy": "$this" } }, "ability": "visit" } } ] }
+  }
+}

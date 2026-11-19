@@ -27,6 +27,27 @@ public static class Pcg32
     /// for the state it was called with.</summary>
     public static (RngState State, uint Value) Next(RngState state) => Step(state);
 
+    /// <summary>A uniform integer in [0, bound) with no modulo bias, by rejection. The advanced
+    /// state is returned so callers stay pure. docs/engine-design/06-core-loop.md, "RNG".</summary>
+    public static (RngState State, uint Value) NextBelow(RngState state, uint bound)
+    {
+        if (bound == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bound), "The bound must be positive.");
+        }
+
+        var threshold = unchecked((uint)(0 - bound)) % bound;
+        while (true)
+        {
+            var (next, value) = Step(state);
+            state = next;
+            if (value >= threshold)
+            {
+                return (state, value % bound);
+            }
+        }
+    }
+
     private static (RngState State, uint Value) Step(RngState state)
     {
         var oldState = state.State;

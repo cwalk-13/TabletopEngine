@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "faire": { "kind": "eventTile", "props": { "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "groups": { "zone": "city:$you" }, "by": "color" }, 5 ] } } },
+
+    "journey": { "kind": "eventTile", "props": { "points": 5 } },
+
+    "pearlbrookTrade": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "blue" } } }, 3 ] } } },
+
+    "scurrbleChampions": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "red" } } }, 3 ] } } },
+
+    "heroicLeadership": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "purple" } } }, 2 ] } } },
+
+    "edgeOfTheMap": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "any": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "red" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "blue" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "purple" } } }, 3 ] } ] } } },
+
+    "bountifulHarvest": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, 4 ] } } },
+
+    "perilousTravels": { "kind": "eventTile", "props": { "set": "A", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, 3 ] } } },
+
+    "makingConnections": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "achieved:$you" } }, 2 ] } } },
+
+    "joyfulCitizens": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "type": "construction" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "type": "critter" } } }, 3 ] } ] } } },
+
+    "housingInnovation": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "type": "construction" } } }, 5 ] } } },
+
+    "populationGrowth": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you", "where": { "type": "critter" } } }, 5 ] } } },
+
+    "balloonTour": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "city:$you" } }, 8 ] } } },
+
+    "farshoreTreaty": { "kind": "eventTile", "props": { "set": "B", "points": 5 },
+      "conditions": { "requirement": { "gte": [ { "count": { "zone": "hand:$you" } }, 6 ] } } },
+
+    "emerlandTreaty": { "kind": "eventTile", "props": { "set": "C", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "purple" } } }, 1 ] } ] } } },
+
+    "farmingInnovation": { "kind": "eventTile", "props": { "set": "C", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, 3 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, 2 ] } ] } } },
+
+    "flowerFestival": { "kind": "eventTile", "props": { "set": "C", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "red" } } }, 2 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "purple" } } }, 1 ] } ] } } },
+
+    "historyRecorded": { "kind": "eventTile", "props": { "set": "C", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "blue" } } }, 2 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "red" } } }, 2 ] } ] } } },
+
+    "wealthyMining": { "kind": "eventTile", "props": { "set": "C", "points": 5 },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "blue" } } }, 2 ] },
+        { "gte": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, 2 ] } ] } } },
+
+    "ageOfPeace": { "kind": "eventTile", "props": { "set": "C", "points": 7 },
+      "conditions": { "requirement": { "gte": [ { "groups": { "zone": "city:$you" }, "by": "color", "min": 2 }, 5 ] } } },
+
+    "housingBoom": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "critter" } } }, { "counter": "occupiedToken", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "critter" } } }, { "counter": "occupiedToken", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "critter" } } },
+        { "gte": [ { "counter": "occupiedToken", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "prosperousBusiness": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "construction" } } }, { "counter": "resin", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "construction" } } }, { "counter": "resin", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "construction" } } },
+        { "gte": [ { "counter": "resin", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "foeDefeated": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "critter" } } }, { "counter": "berry", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "critter" } } }, { "counter": "berry", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "critter" } } },
+        { "gte": [ { "counter": "berry", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 6 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "tourism": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "critter" } } }, { "counter": "berry", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "critter" } } }, { "counter": "berry", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "critter" } } },
+        { "gte": [ { "counter": "berry", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 4 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "silverfrostTreaty": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "construction" } } }, { "counter": "twig", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "construction" } } }, { "counter": "twig", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "construction" } } },
+        { "gte": [ { "counter": "twig", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 6 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "strongConstruction": { "kind": "eventTile", "props": { "set": "D", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "type": "construction" } } }, { "counter": "pebble", "of": "$you" } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "type": "construction" } } }, { "counter": "pebble", "of": "$opponent" } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "type": "construction" } } },
+        { "gte": [ { "counter": "pebble", "of": "$you" }, 1 ] },
+        { "gte": [ { "value": "mine", "of": "$this" }, 4 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "bigFriends": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, { "count": { "zone": "city:$you", "where": { "color": "red" } } } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "color": "green" } } }, { "count": { "zone": "city:$opponent", "where": { "color": "red" } } } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "color": "green" } } },
+        { "exists": { "zone": "city:$you", "where": { "color": "red" } } },
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "exploration": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "count": { "zone": "hand:$you" } },
+        "theirs": { "count": { "zone": "hand:$opponent" } } },
+      "conditions": { "requirement": { "all": [
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "gildinTreaty": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, { "count": { "zone": "city:$you", "where": { "color": "tan" } } } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "color": "green" } } }, { "count": { "zone": "city:$opponent", "where": { "color": "tan" } } } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "color": "green" } } },
+        { "exists": { "zone": "city:$you", "where": { "color": "tan" } } },
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "honoringTheFallen": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, { "count": { "zone": "city:$you", "where": { "color": "blue" } } } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "color": "tan" } } }, { "count": { "zone": "city:$opponent", "where": { "color": "blue" } } } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "color": "tan" } } },
+        { "exists": { "zone": "city:$you", "where": { "color": "blue" } } },
+        { "gte": [ { "value": "mine", "of": "$this" }, 3 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "thrivingProduction": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "color": "green" } } }, { "count": { "zone": "city:$you", "where": { "color": "blue" } } } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "color": "green" } } }, { "count": { "zone": "city:$opponent", "where": { "color": "blue" } } } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "color": "green" } } },
+        { "exists": { "zone": "city:$you", "where": { "color": "blue" } } },
+        { "gte": [ { "value": "mine", "of": "$this" }, 5 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } },
+
+    "diplomaticJourney": { "kind": "eventTile", "props": { "set": "E", "points": 6 },
+      "values": {
+        "mine":   { "add": [ { "count": { "zone": "city:$you", "where": { "color": "tan" } } }, { "count": { "zone": "city:$you", "where": { "color": "purple" } } } ] },
+        "theirs": { "add": [ { "count": { "zone": "city:$opponent", "where": { "color": "tan" } } }, { "count": { "zone": "city:$opponent", "where": { "color": "purple" } } } ] } },
+      "conditions": { "requirement": { "all": [
+        { "exists": { "zone": "city:$you", "where": { "color": "tan" } } },
+        { "exists": { "zone": "city:$you", "where": { "color": "purple" } } },
+        { "gte": [ { "value": "mine", "of": "$this" }, 3 ] },
+        { "gt":  [ { "value": "mine", "of": "$this" }, { "value": "theirs", "of": "$this" } ] } ] } } }
+  }
+}

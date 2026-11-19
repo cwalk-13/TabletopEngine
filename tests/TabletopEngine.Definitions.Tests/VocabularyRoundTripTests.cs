@@ -243,7 +243,8 @@ public class VocabularyRoundTripTests
         Counter: OrdinalMap(("occupied", (IntMatch)new IntMatch(CompareOp.Gte, new ConstExpr(1)))),
         Not: [new EntityRef("$this", null, null)],
         If: new AllCond([]),
-        Top: new ConstExpr(3)));
+        Top: new ConstExpr(3),
+        Spread: new SpreadSpec(new Target("$this", null), "adj", new AllCond([]), null, new ConstExpr(2))));
 
     [Fact] public void NamedAbility() => AssertRoundTrips(new NamedAbility("onPlay", new Settle()));
 

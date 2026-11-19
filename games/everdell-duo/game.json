@@ -1,0 +1,25 @@
+{
+  "game": {
+    "id": "everdell-duo",
+    "name": "Everdell Duo (competitive)",
+    "version": "0.1.0",
+    "schema": 1,
+    "seats": ["hare", "tortoise"],
+    "kinds": ["card", "space", "worker", "riverTile", "eventTile"]
+  },
+
+  "counters": [
+    { "id": "twig",          "scope": ["player", "entity"] },
+    { "id": "resin",         "scope": ["player", "entity"] },
+    { "id": "pebble",        "scope": ["player", "entity"] },
+    { "id": "berry",         "scope": ["player", "entity"] },
+    { "id": "point",         "scope": ["player", "entity"] },
+    { "id": "occupiedToken", "scope": "player" },
+    { "id": "occupied",      "scope": "entity", "max": 1 },
+    { "id": "uses",          "scope": "entity", "max": 2 },
+    { "id": "sun",           "scope": "game", "max": 6 },
+    { "id": "moon",          "scope": "game", "max": 6 }
+  ],
+
+  "counterGroups": { "resource": ["twig", "resin", "pebble", "berry"] }
+}

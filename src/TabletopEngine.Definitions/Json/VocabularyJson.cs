@@ -214,7 +214,7 @@ internal static class ReferenceJson
 internal static class SelectorJson
 {
     private static readonly string[] Keys =
-        ["ref", "anyOf", "zone", "kind", "where", "owner", "has", "hostedBy", "hosting", "slotIn", "counter", "not", "if", "top"];
+        ["ref", "anyOf", "zone", "kind", "where", "owner", "has", "hostedBy", "hosting", "slotIn", "counter", "not", "if", "top", "spread"];
 
     public static Selector ReadSelector(JsonNode? node, string path, ParseContext ctx)
     {
@@ -235,7 +235,8 @@ internal static class SelectorJson
             Counter: GetStringMap(obj, "counter", path, ctx, EventFilterJson.ReadIntMatch),
             Not: GetOneOrMany(obj, "not", path, ctx, ReferenceJson.ReadEntityRef),
             If: GetOptionalRef(obj, "if", path, ctx, ConditionJson.ReadCondition),
-            Top: GetOptionalRef(obj, "top", path, ctx, ExprJson.ReadExpr));
+            Top: GetOptionalRef(obj, "top", path, ctx, ExprJson.ReadExpr),
+            Spread: GetOptionalRef(obj, "spread", path, ctx, ReadSpreadSpec));
     }
 
     public static JsonObject WriteSelector(Selector s)
@@ -311,6 +312,11 @@ internal static class SelectorJson
             obj["top"] = ExprJson.WriteExpr(top);
         }
 
+        if (s.Spread is { } spread)
+        {
+            obj["spread"] = WriteSpreadSpec(spread);
+        }
+
         return obj;
     }
 
@@ -381,6 +387,40 @@ internal static class SelectorJson
     }
 
     public static JsonObject WriteSlotSet(SlotSet s) => new() { ["table"] = s.Table, ["at"] = ExprJson.WriteExpr(s.At) };
+
+    public static SpreadSpec ReadSpreadSpec(JsonNode? node, string path, ParseContext ctx)
+    {
+        var obj = AsObject(node, path, ctx);
+        CheckUnknownKeys(obj, path, ctx, "seed", "via", "enter", "land", "maxSteps");
+        var seedNode = obj.TryGetPropertyValue("seed", out var sn) ? sn : null;
+        return new SpreadSpec(
+            Seed: ReferenceJson.ReadTarget(seedNode, $"{path}/seed", ctx),
+            Via: GetRequiredString(obj, "via", path, ctx),
+            Enter: GetOptionalRef(obj, "enter", path, ctx, ConditionJson.ReadCondition),
+            Land: GetOptionalRef(obj, "land", path, ctx, ConditionJson.ReadCondition),
+            MaxSteps: GetOptionalRef(obj, "maxSteps", path, ctx, ExprJson.ReadExpr));
+    }
+
+    public static JsonObject WriteSpreadSpec(SpreadSpec s)
+    {
+        var obj = new JsonObject { ["seed"] = ReferenceJson.WriteTarget(s.Seed), ["via"] = s.Via };
+        if (s.Enter is { } enter)
+        {
+            obj["enter"] = ConditionJson.WriteCondition(enter);
+        }
+
+        if (s.Land is { } land)
+        {
+            obj["land"] = ConditionJson.WriteCondition(land);
+        }
+
+        if (s.MaxSteps is { } max)
+        {
+            obj["maxSteps"] = ExprJson.WriteExpr(max);
+        }
+
+        return obj;
+    }
 }
 
 internal static class ExprJson

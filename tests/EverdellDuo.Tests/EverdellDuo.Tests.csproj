@@ -13,6 +13,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TabletopEngine.Testing\TabletopEngine.Testing.csproj" />
+    <ProjectReference Include="..\..\src\TabletopEngine.Core\TabletopEngine.Core.csproj" />
+    <ProjectReference Include="..\..\src\TabletopEngine.Definitions\TabletopEngine.Definitions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden.record.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
