@@ -258,6 +258,19 @@ internal static class JsonReading
         return fallback;
     }
 
+    /// <summary>Like <see cref="ReadEnum{TEnum}"/> but reports <c>structure.missingField</c> when the
+    /// key is absent, for an enum the schema marks required (e.g. a metric's <c>kind</c>).</summary>
+    public static TEnum ReadRequiredEnum<TEnum>(JsonObject obj, string key, string path, ParseContext ctx, TEnum fallback) where TEnum : struct, Enum
+    {
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null)
+        {
+            ctx.Error("structure.missingField", path, $"'{key}' is required at '{path}'.");
+            return fallback;
+        }
+
+        return ReadEnum(obj, key, path, ctx, fallback);
+    }
+
     public static TEnum ParseEnumToken<TEnum>(string text, string path, ParseContext ctx, TEnum fallback) where TEnum : struct, Enum
     {
         foreach (var value in Enum.GetValues<TEnum>())

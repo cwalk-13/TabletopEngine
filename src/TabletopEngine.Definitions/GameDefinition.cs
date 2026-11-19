@@ -130,4 +130,36 @@ public sealed record Expectation(string Id, Expr Value, int Expected);
 
 public sealed record NamedCondition(string Id, Condition Holds);
 
-public sealed record ChecksDef(ImmutableArray<Expectation> Expect, ImmutableArray<NamedCondition> Invariants);
+/// <summary>How a metric accumulates over one game. docs/engine-design/08-simulation-and-balance.md,
+/// "Metric". <c>Tally</c> folds a per-step <c>Value</c> with <c>Reduce</c>; <c>Gauge</c> evaluates
+/// <c>Value</c> once at game end; <c>Event</c> counts emissions of <c>On</c> matching <c>Where</c>.</summary>
+public enum MetricKind { Tally, Gauge, Event }
+
+/// <summary>Whether a metric yields one value per game or one per seat (id suffixed <c>:&lt;seat&gt;</c>,
+/// with <c>$you</c> bound to the seat). docs/engine-design/08-simulation-and-balance.md.</summary>
+public enum MetricPer { Game, Seat }
+
+/// <summary>How a tally/gauge's per-step values fold into the game's value. Default <c>Sum</c> for a
+/// tally, <c>Last</c> for a gauge. Not used by <c>Event</c> metrics.</summary>
+public enum MetricReduce { Sum, Max, Min, Last }
+
+/// <summary>A game-specific balance measurement declared in <c>checks.metrics</c>
+/// (docs/engine-design/08-simulation-and-balance.md). This is the static declaration only; the
+/// collectors that evaluate it live in TabletopEngine.Testing (slice 14), so nothing here runs a
+/// game. Exactly one half is populated by <see cref="Kind"/>: a <c>tally</c>/<c>gauge</c> carries
+/// <see cref="Value"/> (and <see cref="Reduce"/>) with <see cref="On"/>/<see cref="Where"/> null; an
+/// <c>event</c> carries <see cref="On"/> (and optional <see cref="Where"/>) with <see cref="Value"/>
+/// null and <see cref="Reduce"/> at its unused default.</summary>
+public sealed record Metric(
+    string Id,
+    MetricKind Kind,
+    MetricPer Per,
+    MetricReduce Reduce,
+    Expr? Value,
+    string? On,
+    EventFilter? Where);
+
+public sealed record ChecksDef(
+    ImmutableArray<Expectation> Expect,
+    ImmutableArray<NamedCondition> Invariants,
+    ImmutableArray<Metric> Metrics);

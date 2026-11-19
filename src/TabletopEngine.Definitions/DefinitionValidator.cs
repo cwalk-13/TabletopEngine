@@ -47,10 +47,47 @@ internal static class EffectWalk
     }
 }
 
+/// <summary>Walks an Expr tree, visiting every node with its path (mirroring the path scheme
+/// ExprJson.ReadExpr builds, so a diagnostic lands where the sub-expression was read). Only the
+/// two Expr-bearing shapes recurse: an ArithExpr's args and a SumExpr's <c>each</c>.</summary>
+internal static class ExprWalk
+{
+    public static void Walk(Expr expr, string path, Action<Expr, string> visit)
+    {
+        visit(expr, path);
+        switch (expr)
+        {
+            case ArithExpr arith:
+                var key = ArithKey(arith.Op);
+                for (var i = 0; i < arith.Args.Length; i++)
+                {
+                    Walk(arith.Args[i], $"{path}/{key}/{i}", visit);
+                }
+
+                break;
+            case SumExpr sum:
+                Walk(sum.Each, $"{path}/each", visit);
+                break;
+        }
+    }
+
+    private static string ArithKey(ArithOp op) => op switch
+    {
+        ArithOp.Add => "add",
+        ArithOp.Sub => "sub",
+        ArithOp.Mul => "mul",
+        ArithOp.Div => "div",
+        ArithOp.Min => "min",
+        ArithOp.Max => "max",
+        _ => "?",
+    };
+}
+
 /// <summary>Checks a definition for coherence without running a game: a definition that does
 /// not validate cannot be loaded. docs/engine-design/01-design.md, Static validation. This
-/// covers Identity, Numbers, Flow, Procedures and a representative slice of References; Scope,
-/// Deck math and Likely-typos are not yet implemented — see the build log.</summary>
+/// covers Identity, Numbers, Flow, Procedures, a representative slice of References and the
+/// balance-metric declarations; Scope, Deck math and Likely-typos are not yet implemented — see
+/// the build log.</summary>
 public static class DefinitionValidator
 {
     private static readonly ImmutableArray<string> EngineEvents =
@@ -71,6 +108,7 @@ public static class DefinitionValidator
         CheckFlow(def, Error);
         CheckProcedureRecursion(def, Error);
         CheckEffectReferences(def, Error);
+        CheckMetrics(def, Error);
 
         return new ValidationReport([..diagnostics]);
     }
@@ -264,6 +302,71 @@ public static class DefinitionValidator
         {
             CheckOn(def.Rules[i].On, $"rules/{i}/on");
             CheckEffect(def.Rules[i].Effect, $"rules/{i}/effect");
+        }
+    }
+
+    /// <summary>Reference and payload-scope checks for the declared balance metrics
+    /// (docs/engine-design/08-simulation-and-balance.md, "Declaring game-specific metrics"): an
+    /// <c>event</c> metric's <c>on</c> must be an engine or declared event and each <c>where</c> field
+    /// must exist on a declared event's payload; a <c>tally</c>/<c>gauge</c> metric's <c>value</c> may
+    /// reference only counters and counter groups that exist — the same reference checks cards get.
+    /// The deeper scope rules the spec names (no <c>$this</c>; <c>$you</c> only with <c>per: seat</c>)
+    /// are bound when the collectors are built (slice 14) and are not enforced here — see the build
+    /// log.</summary>
+    private static void CheckMetrics(GameDefinition def, Action<string, string, string> error)
+    {
+        var counterIds = def.Counters.Select(c => c.Id).ToImmutableArray();
+        var metrics = def.Checks.Metrics;
+        for (var i = 0; i < metrics.Length; i++)
+        {
+            var m = metrics[i];
+            var path = $"checks/metrics/{i}";
+
+            if (m.Kind == MetricKind.Event)
+            {
+                if (m.On is not { } on)
+                {
+                    continue;
+                }
+
+                if (!EngineEvents.Contains(on) && !def.Events.ContainsKey(on))
+                {
+                    error("references.undeclaredMetricEvent", $"{path}/on", $"Metric '{m.Id}' counts '{on}', which is neither an engine event nor a declared game event.");
+                }
+                else if (def.Events.TryGetValue(on, out var ev) && m.Where is { } where)
+                {
+                    foreach (var (field, _) in where.Fields)
+                    {
+                        if (!ev.Fields.ContainsKey(field))
+                        {
+                            error("references.unknownEventField", $"{path}/where/{field}", $"Metric '{m.Id}' filters on field '{field}', which event '{on}' does not declare.");
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            if (m.Value is not { } value)
+            {
+                continue;
+            }
+
+            ExprWalk.Walk(value, $"{path}/value", (node, nodePath) =>
+            {
+                switch (node)
+                {
+                    case CounterExpr counter when !counterIds.Contains(counter.Counter):
+                        error("references.unknownCounter", $"{nodePath}/counter", $"Metric '{m.Id}' reads counter '{counter.Counter}', which is not a declared counter.");
+                        break;
+                    case CounterSumExpr counterSum when !def.CounterGroups.ContainsKey(counterSum.Group):
+                        error("references.unknownCounterGroup", $"{nodePath}/counterSum", $"Metric '{m.Id}' reads counter group '{counterSum.Group}', which is not a declared counter group.");
+                        break;
+                    case CounterTypesExpr counterTypes when !def.CounterGroups.ContainsKey(counterTypes.Group):
+                        error("references.unknownCounterGroup", $"{nodePath}/counterTypes", $"Metric '{m.Id}' reads counter group '{counterTypes.Group}', which is not a declared counter group.");
+                        break;
+                }
+            });
         }
     }
 }

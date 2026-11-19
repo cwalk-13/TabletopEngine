@@ -881,3 +881,93 @@ authored (slice 10 was blocked on the engine gap, then handed off). The 10,000-g
 nodes unreached** — all trigger effects that random play rarely fires (clocktower's farm-retrigger,
 diplomat / gazette / masterBuilder / shopkeeper / skyBridge / stargazer `cardPlayed` triggers). These
 would be covered by the slice-10 scenarios. Flagging so it is not mistaken for full node coverage.
+
+## Slice 13 (Agent F) — 2026-11-18, branch `engine/balance`
+
+**Status: green.** First slice of the balance feature (`08-simulation-and-balance.md`). Build + tests
+green in Debug **and** Release, 0 warnings (warnings-as-errors). Full suite **225 pass** (Definitions
+**119 — +11 new**, Core 95, Testing 7, EverdellDuo 4). `engine/balance` branched off
+`engine/everdell` at slice 11; the slice-12 Crazy Eights gate is a parallel branch (`engine/gate`) and
+is not in this branch's lineage. **Out of core:** changes are confined to `src/TabletopEngine.Definitions` (metric
+declaration + static validation) and its test project — no `src/Core`, `src/Testing` or `src/Cli`
+touched; the engine stays frozen. The Everdell golden-master definition hash is unchanged (an empty
+`metrics` list is omitted from canonical output), so all prior tests still pass untouched.
+
+This slice is **declaration + static validation only — no runtime.** The collectors that evaluate
+metrics (`ICollector`, `BalanceLab.Run`) are slice 14 (`TabletopEngine.Testing`).
+
+### Build / test commands
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"
+dotnet build TabletopEngine.slnx            # warnings-as-errors; also -c Release
+dotnet test  tests/TabletopEngine.Definitions.Tests/TabletopEngine.Definitions.Tests.csproj
+dotnet test  TabletopEngine.slnx            # full suite, no regressions
+```
+
+### Public surface added (all in `TabletopEngine.Definitions`)
+
+- **Model** (`GameDefinition.cs`): `enum MetricKind { Tally, Gauge, Event }`, `enum MetricPer { Game,
+  Seat }`, `enum MetricReduce { Sum, Max, Min, Last }`, and `record Metric(string Id, MetricKind Kind,
+  MetricPer Per, MetricReduce Reduce, Expr? Value, string? On, EventFilter? Where)`. `ChecksDef` gains
+  a third list: `ImmutableArray<Metric> Metrics` (beside `Expect` and `Invariants`). A tally/gauge
+  carries `Value`/`Reduce`; an event carries `On`/`Where`; the unused half is null by construction.
+- **Parsing** (`Json/DefinitionSectionsJson.cs`): `checks.metrics` reads as an array of `Metric`
+  (`"metrics"` added to the `checks` known-key set). Per-metric keys are **kind-specific**: a
+  tally/gauge admits `id,kind,per,value,reduce`; an event admits `id,kind,per,on,where` — so a
+  cross-kind field (e.g. `on` on a gauge) is a `structure.unknownProperty`. `value` reuses
+  `ExprJson` and `where` reuses `EventFilterJson.ReadEventFilter`, so metrics speak the exact
+  expression / payload-match language cards already use. New shared helper
+  `JsonReading.ReadRequiredEnum` (reports `structure.missingField` when a required enum key is absent;
+  used for `kind`).
+- **Canonical output / round-trip** (`WriteMetric`): writes only the fields that apply to the kind
+  (tally/gauge → `value` + resolved `reduce`; event → `on` + any `where`), and `per` only when not
+  the default `game`. `reduce` defaults are resolved at parse (`sum` for tally, `last` for gauge) so
+  read-back reconstructs the same `Metric`. Proven by a hash round-trip of the Everdell examples.
+- **Validation** (`DefinitionValidator.cs`, new `CheckMetrics` + a new `ExprWalk` helper mirroring
+  `EffectWalk`): for an **event** metric, `on` must be an engine event or a declared game event
+  (`references.undeclaredMetricEvent`) and every `where` field must exist on a declared event's
+  payload (`references.unknownEventField`); for a **tally/gauge** metric, the `value` expression may
+  reference only declared counters (`references.unknownCounter`, reused) and counter groups
+  (`references.unknownCounterGroup`, new). `ExprWalk` follows the `ExprJson` path scheme so a
+  diagnostic lands where the sub-expression was read (e.g. `checks/metrics/0/value/add/0/counter`).
+
+### Open-call decision applied
+
+Per the owner's direction on 08's open calls: **score spread / totals is an engine-general built-in
+collector (slice 15), not an `@totals` expression.** So no aggregate-over-seats sugar was added to the
+expression language, and the doc's `pointSpread` example metric is **excluded** from the declared-metric
+set (it would be a built-in). The other five Everdell example metrics are the declared corpus.
+
+### The proof (row 13 of 08's build-order table)
+
+`tests/TabletopEngine.Definitions.Tests/MetricTests.cs`:
+- **Parse + round-trip:** the five declared Everdell example metrics (events `cardsPlayed`,
+  `cardsPlayedBySeat` with `where`/`per:seat`, `workersPlaced`; gauges `finalCitySize`,
+  `leftoverResources`) parse with no diagnostics, validate clean, and survive a write → re-read →
+  identical-hash round trip. A `tally` with `reduce: max` is covered too (all three kinds exercised),
+  plus the `reduce` defaults (tally→sum, gauge→last).
+- **Broken corpus, each yielding its diagnostic at the right path:** unknown kind →
+  `structure.invalidEnumValue` at `checks/metrics/0/kind`; undeclared `on` →
+  `references.undeclaredMetricEvent` at `.../on`; absent `where` field →
+  `references.unknownEventField` at `.../where/notAField`; dangling counter in `value` →
+  `references.unknownCounter` at `.../value/add/0/counter`. Extras: dangling counter **group**, missing
+  required `kind`, and a cross-kind property.
+
+### Known gaps / deferred (documented, not blocking)
+
+- **Deeper scope validation is deferred.** The spec's `value`/`where` scope rules — *no `$this`*
+  (metrics aren't entity-attached) and *`$you` only with `per: seat`* — are **not** statically
+  enforced here. Variables ride inside many ref shapes (and embedded in strings like `"city:$you"`),
+  so a sound check belongs where the evaluation scope is actually constructed — the collectors in
+  slice 14. Logged here consistent with the validator's existing honest "Scope … not yet implemented"
+  stance. Reference checks that the proof names (event, where-field, counter) **are** enforced.
+- **`value` reference checks cover counters and counter groups only.** Zone / selector / prop / entity
+  references inside a metric's `value` are not reference-checked yet (e.g. a bad zone in
+  `finalCitySize`'s `count` is not flagged). The engine-general expression validator doesn't walk
+  these for scoring/expect either; widening it is a general improvement, out of this slice's scope.
+- **`where`-field checks apply to declared game events only.** Engine events (`cardPlayed` is a *game*
+  event here; `turnBegan` etc. are engine events) have no payload schema in `Definitions`, so a
+  `where` on an engine-event metric is parsed but its fields are not checked.
+- **No `checks.flags` block.** Per open-call #2, outlier-flagging thresholds stay `BalanceOptions`
+  fields (slice 15), not definition data.
