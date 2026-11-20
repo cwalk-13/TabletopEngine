@@ -1,0 +1,13 @@
+{
+  // One of each of the 120 token defs into the shared pouch; 19 cell copies onto
+  // each seat's hex board (slots 0..18); shuffle the pouch. Setup takes no choices.
+  "setup": {
+    "components": [
+      { "zone": "pouch", "kind": "token", "count": 1 },
+      { "def": "cell", "zone": "board", "count": 19, "perSeat": true }
+    ],
+    "steps": [
+      { "op": "shuffle", "zone": "pouch" }
+    ]
+  }
+}

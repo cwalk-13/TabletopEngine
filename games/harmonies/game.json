@@ -1,0 +1,79 @@
+{
+  // Harmonies (Libellud, Johan Benvenuto) — the spatial anti-drift gate. Two
+  // players each grow a landscape on a 19-cell hex board by placing coloured
+  // tokens; scored by spatial adjacency. Authored as DATA ONLY on the frozen
+  // engine, exercising the landed Layer-1 `spread` primitive
+  // (docs/engine-design/09-spatial-extension.md). See build-log for the full
+  // gate result and the three spatial gaps this game pins down.
+  "game": { "id": "harmonies", "name": "Harmonies", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": ["token", "cell"] },
+
+  // A cell's terrain: 0 empty, else the colour of the token placed on it
+  // (1 blue, 2 gray, 3 brown, 4 green, 5 yellow, 6 red). Props are fixed, so a
+  // cell's changing contents are a per-entity counter, not a prop — the same
+  // pattern the Crazy Eights gate used for the called suit.
+  "counters": [
+    { "id": "terrain", "scope": "entity", "min": 0, "max": 6, "start": 0, "visibility": "public" }
+  ],
+
+  // One phase; seats a,b alternate from a. The game ends exactly as the rulebook
+  // says (p.7): the pouch empties, or a board is down to its last 2 empty cells.
+  // Checked after each turn, so no turn ever begins on a board that cannot take a
+  // token — the placement action can never dead-end.
+  "flow": {
+    "start": "place",
+    "endWhen": [
+      { "eq": [ { "count": { "zone": "pouch" } }, 0 ] },
+      { "lte": [ { "count": { "kind": "cell", "zone": "board:a", "counter": { "terrain": { "eq": 0 } } } }, 2 ] },
+      { "lte": [ { "count": { "kind": "cell", "zone": "board:b", "counter": { "terrain": { "eq": 0 } } } }, 2 ] }
+    ],
+    "phases": [ { "id": "place", "turns": { "first": "a" } } ]
+  },
+
+  // SCORING. Harmonies' five real scorings (Trees, Mountains, Fields, Islands,
+  // River, Buildings) are all per-cell / per-region spatial FOLDS, and NONE is
+  // authorable on the landed engine — see the build-log for the exact gaps. The
+  // foundational blocker: `spread.seed` is a Target, which resolves only a bound
+  // `$var` or a selector, NOT the fold element `$it` (which lives in env.It), so a
+  // spread cannot start from "the cell being scored". Every Harmonies scorer needs
+  // exactly that (e.g. Buildings = per red cell, is it adjacent to >=3 colours).
+  //
+  // What the landed `spread` DOES express is a traversal seeded from a SELECTOR.
+  // `waterReach` uses that working form as the game's score: the size of the water
+  // footprint plus its one-cell border — count( spread(seed = all blue cells, via
+  // hexAdj, maxSteps 1) ) = every cell that is blue or touches blue. It is a
+  // connectivity proxy, NOT one of the five official rules; it is here so the gate
+  // proves `spread` runs correctly in committed data (cross-checked in the tests),
+  // while the build-log pins why the faithful scorings cannot yet be authored.
+  "scoring": {
+    "lines": [
+      {
+        "id": "waterReach",
+        "value": { "count": { "spread": {
+          "seed": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } },
+          "via": "hexAdj", "maxSteps": 1
+        } } }
+      }
+    ],
+    "winner": "highest",
+    "tiebreakers": [
+      { "count": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "gte": 1 } } } }
+    ]
+  },
+
+  "checks": {
+    "expect": [
+      { "id": "tokenCount", "value": { "count": { "kind": "token" } }, "equals": 120 },
+      { "id": "cellCount",  "value": { "count": { "kind": "cell" } },  "equals": 38 }
+    ],
+    "invariants": [
+      { "id": "tokensConserved", "holds": { "eq": [ { "count": { "kind": "token" } }, 120 ] } },
+      { "id": "cellsConserved",  "holds": { "eq": [ { "count": { "kind": "cell" } }, 38 ] } },
+      // Every placement fills one cell and sends one token to the discard, so the
+      // count of filled cells must always equal the count of discarded tokens.
+      { "id": "placementsMatchDiscards", "holds": { "eq": [
+        { "count": { "kind": "cell", "counter": { "terrain": { "gte": 1 } } } },
+        { "count": { "zone": "discard" } }
+      ] } }
+    ]
+  }
+}
