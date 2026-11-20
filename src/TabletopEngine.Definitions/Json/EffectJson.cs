@@ -308,7 +308,7 @@ internal static class EffectJson
     }
 
     private static readonly string[] ExprHeadKeys =
-        ["var", "count", "counter", "counterSum", "counterTypes", "sum", "groups", "prop", "value", "add", "sub", "mul", "div", "min", "max"];
+        ["var", "count", "counter", "counterSum", "counterTypes", "sum", "groups", "components", "diameter", "pattern", "prop", "value", "add", "sub", "mul", "div", "min", "max"];
 
     public static JsonNode WriteArg(Arg a)
     {

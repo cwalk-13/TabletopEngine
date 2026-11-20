@@ -1,0 +1,28 @@
+{
+  // The one mandatory action: take the next token and place it on a chosen empty
+  // cell of your own board. The param enumerates every empty cell (per-param
+  // candidate binding), so WHERE to place is the player's spatial decision; the
+  // colour is whatever the shuffled pouch yields next.
+  //
+  // Abstraction (documented in the build-log): the real turn is "take 3 tokens
+  // from one of five Central-board spaces and place all three, stacking allowed."
+  // The gate places ONE flat token per turn — it isolates the spatial scoring
+  // (what exercises `spread`) and keeps the fuzz dead-end-free; it drops only the
+  // draft cadence and stacking, neither of which is a spatial-engine question
+  // (host-stacking already exists; the central draft is ordinary choice).
+  "actions": [
+    {
+      "id": "place",
+      "slot": "main",
+      "params": { "cell": { "ref": "emptyCell" } },
+      "effect": {
+        "op": "seq",
+        "steps": [
+          { "op": "set", "of": "$cell", "counter": "terrain",
+            "value": { "prop": "color", "of": { "the": { "zone": "pouch", "top": 1 } } } },
+          { "op": "move", "what": { "zone": "pouch", "top": 1 }, "to": "discard" }
+        ]
+      }
+    }
+  ]
+}

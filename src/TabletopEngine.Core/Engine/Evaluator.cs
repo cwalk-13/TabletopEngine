@@ -56,6 +56,9 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         CountExpr co => CountTarget(env, co.Of),
         SumExpr sum => ResolveTarget(env, sum.Over).Sum(e => Eval(env with { It = e }, sum.Each)),
         GroupsExpr groups => CountGroups(env, groups),
+        ComponentsExpr comp => Components(env, comp.Over, comp.Via).Count(c => c.Count >= comp.Min),
+        DiameterExpr diam => MaxDiameter(env, diam),
+        PatternExpr pat => CountPatterns(env, pat),
         PropExpr prop => GetProp(ResolveEntity(env, prop.Of), prop.Prop)?.Number ?? 0,
         ValueExpr value => EvalNamedValue(env, value),
         ArithExpr ar => Arith(env, ar),
@@ -487,6 +490,26 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
     {
         if (target.Var is { } variable)
         {
+            // $it is the current fold element (env.It), which lives OUTSIDE Vars — exactly as
+            // ResolveEntity resolves it for an EntityRef. A Target must reach it too, or a
+            // `sum`/`groups`/selector-`if` fold could name its element with an EntityRef but could
+            // not SEED a `spread` from it (the seed is a Target), so no board-scoring game could
+            // spread outward from the cell being scored. See docs/vocabulary-changes.md.
+            if (variable == "$it")
+            {
+                return env.It is { } it ? [it] : ImmutableArray<EntityId>.Empty;
+            }
+
+            // $this is the carrying entity (env.This), also outside Vars — ResolveEntity already
+            // resolves it for an EntityRef, so a Target must too. A `giveUp { from: "$this" }` price
+            // (GiveUp.From is a Target) names the card itself as what it surrenders; without this it
+            // resolved to the empty set, so the give-up had no candidate, the price was unpayable, and
+            // the discount could never be taken. See docs/vocabulary-changes.md.
+            if (variable == "$this")
+            {
+                return env.This is { } self ? [self] : ImmutableArray<EntityId>.Empty;
+            }
+
             return env.Vars.TryGetValue(StripSigil(variable), out var value) && value.Kind == ValueKind.Entities
                 ? value.Entities
                 : ImmutableArray<EntityId>.Empty;
@@ -852,6 +875,228 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         }
 
         return members;
+    }
+
+    /// <summary>Partitions the <paramref name="over"/> cells into connected components over the
+    /// <paramref name="via"/> adjacency — two members share a component iff a path of member-to-member
+    /// adjacency links them. Each component is its member slots. Determinism-safe (List +
+    /// ImmutableSortedDictionary, as <see cref="ResolveSpread"/>), scoped to the members' own slots and
+    /// walked in ascending-slot order so the partition is stable.</summary>
+    private List<List<int>> Components(EvalEnv env, Target over, string via)
+    {
+        var result = new List<List<int>>();
+        if (!_game.Def.Tables.TryGetValue(via, out var adjacency))
+        {
+            return result;
+        }
+
+        var memberSlots = ImmutableSortedDictionary.CreateBuilder<int, bool>();
+        foreach (var id in ResolveTarget(env, over))
+        {
+            if (_state.Entities.TryGetValue(id, out var inst) && inst.Slot is { } s && !memberSlots.ContainsKey(s))
+            {
+                memberSlots.Add(s, true);
+            }
+        }
+
+        var slots = memberSlots.ToImmutable();
+        var visited = new List<int>();
+        foreach (var slot in slots.Keys)
+        {
+            if (visited.Contains(slot))
+            {
+                continue;
+            }
+
+            var component = new List<int>();
+            var frontier = new List<int> { slot };
+            visited.Add(slot);
+            while (frontier.Count > 0)
+            {
+                var current = frontier[0];
+                frontier.RemoveAt(0);
+                component.Add(current);
+                if (current < 0 || current >= adjacency.Length)
+                {
+                    continue;
+                }
+
+                foreach (var nbr in adjacency[current])
+                {
+                    if (slots.ContainsKey(nbr) && !visited.Contains(nbr))
+                    {
+                        visited.Add(nbr);
+                        frontier.Add(nbr);
+                    }
+                }
+            }
+
+            result.Add(component);
+        }
+
+        return result;
+    }
+
+    /// <summary>The largest component diameter among the <paramref name="diam"/> cells' components, in
+    /// cells (edges + 1), or 0 when there are no members. See <see cref="DiameterNodes"/>.</summary>
+    private int MaxDiameter(EvalEnv env, DiameterExpr diam)
+    {
+        if (!_game.Def.Tables.TryGetValue(diam.Via, out var adjacency))
+        {
+            return 0;
+        }
+
+        var best = 0;
+        foreach (var component in Components(env, diam.Over, diam.Via))
+        {
+            var d = DiameterNodes(component, adjacency);
+            if (d > best)
+            {
+                best = d;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>One component's diameter — the longest shortest path within it, counted in CELLS (its
+    /// edge length + 1, so a lone cell is 1). BFS from every member (eccentricity) and take the max,
+    /// which is exact for any shape; the component is board-sized, so all-pairs BFS is cheap.
+    /// Determinism-safe (List only).</summary>
+    private static int DiameterNodes(List<int> component, ImmutableArray<ImmutableArray<int>> adjacency)
+    {
+        if (component.Count <= 1)
+        {
+            return component.Count; // 0 members -> 0, a lone cell -> 1
+        }
+
+        var diameterEdges = 0;
+        foreach (var start in component)
+        {
+            var reached = new List<int> { start };
+            var distance = new List<int> { 0 };
+            var head = 0;
+            while (head < reached.Count)
+            {
+                var slot = reached[head];
+                var d = distance[head];
+                head++;
+                if (d > diameterEdges)
+                {
+                    diameterEdges = d;
+                }
+
+                if (slot < 0 || slot >= adjacency.Length)
+                {
+                    continue;
+                }
+
+                foreach (var nbr in adjacency[slot])
+                {
+                    if (component.Contains(nbr) && !reached.Contains(nbr))
+                    {
+                        reached.Add(nbr);
+                        distance.Add(d + 1);
+                    }
+                }
+            }
+        }
+
+        return diameterEdges + 1;
+    }
+
+    /// <summary>The number of distinct placements of the <paramref name="pattern"/>'s hex shape on the
+    /// board, matched in any of the 6 rotations (12 with reflection). Each <c>Over</c> cell is a
+    /// candidate anchor; a placement requires the board cell at every rotated offset to exist (by its
+    /// <c>q</c>/<c>r</c> props) and satisfy its condition. Placements covering the same cells are counted
+    /// once. Geometry (hex rotation) is engine-general; the shape and conditions are authored data.</summary>
+    private int CountPatterns(EvalEnv env, PatternExpr pattern)
+    {
+        var over = ResolveTarget(env, pattern.Over);
+        if (over.IsEmpty || pattern.Cells.IsEmpty)
+        {
+            return 0;
+        }
+
+        // Axial (q,r) -> cell, from the anchors' own props. A List searched linearly (board-sized),
+        // so the result is order-stable and HashSet/Dictionary-free, like the other spatial reductions.
+        var coords = new List<(int Q, int R, EntityId Id)>();
+        foreach (var id in over)
+        {
+            if (GetProp(id, "q") is { Number: { } q } && GetProp(id, "r") is { Number: { } r })
+            {
+                coords.Add((q, r, id));
+            }
+        }
+
+        EntityId? At(int q, int r)
+        {
+            foreach (var c in coords)
+            {
+                if (c.Q == q && c.R == r)
+                {
+                    return c.Id;
+                }
+            }
+
+            return null;
+        }
+
+        var orientations = pattern.Reflect ? 12 : 6;
+        var placements = new List<string>();
+        foreach (var anchor in coords)
+        {
+            for (var o = 0; o < orientations; o++)
+            {
+                var members = new List<EntityId>();
+                var matched = true;
+                foreach (var cell in pattern.Cells)
+                {
+                    var (dq, dr) = Orient(cell.Dq, cell.Dr, o);
+                    if (At(anchor.Q + dq, anchor.R + dr) is not { } target || !Holds(env with { It = target }, cell.Match))
+                    {
+                        matched = false;
+                        break;
+                    }
+
+                    members.Add(target);
+                }
+
+                if (!matched)
+                {
+                    continue;
+                }
+
+                members.Sort();
+                var key = string.Join(",", members);
+                if (!placements.Contains(key))
+                {
+                    placements.Add(key);
+                }
+            }
+        }
+
+        return placements.Count;
+    }
+
+    /// <summary>Rotates an axial offset by <paramref name="o"/> hex steps: 0..5 are 60° rotations,
+    /// 6..11 add a mirror. One 60° step is (q,r) → (−r, q+r); the mirror is (q,r) → (q, −q−r). Six
+    /// steps return to the start, so the 6 (or 12) orientations are exactly the hex symmetry group.</summary>
+    private static (int Dq, int Dr) Orient(int dq, int dr, int o)
+    {
+        var q = dq;
+        var r = dr;
+        if (o >= 6)
+        {
+            r = -q - r;
+        }
+
+        for (var i = 0; i < o % 6; i++)
+        {
+            (q, r) = (-r, q + r);
+        }
+
+        return (q, r);
     }
 
     private PropValue? GetProp(EntityId? entity, string propName)

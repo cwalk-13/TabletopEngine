@@ -1,0 +1,146 @@
+{
+  // Harmonies (Libellud, Johan Benvenuto) — the spatial anti-drift gate. Two
+  // players each grow a landscape on a 19-cell hex board by placing coloured
+  // tokens; scored by spatial adjacency. Authored as DATA ONLY on the frozen
+  // engine, exercising the landed Layer-1 `spread` primitive
+  // (docs/engine-design/09-spatial-extension.md). See build-log for the full
+  // gate result and the three spatial gaps this game pins down.
+  "game": { "id": "harmonies", "name": "Harmonies", "version": "1.0.0", "schema": 1, "seats": ["a", "b"], "kinds": ["token", "cell"] },
+
+  // A cell's terrain: 0 empty, else the colour of the token placed on it
+  // (1 blue, 2 gray, 3 brown, 4 green, 5 yellow, 6 red). Props are fixed, so a
+  // cell's changing contents are a per-entity counter, not a prop — the same
+  // pattern the Crazy Eights gate used for the called suit.
+  "counters": [
+    { "id": "terrain", "scope": "entity", "min": 0, "max": 6, "start": 0, "visibility": "public" }
+  ],
+
+  // One phase; seats a,b alternate from a. The game ends exactly as the rulebook
+  // says (p.7): the pouch empties, or a board is down to its last 2 empty cells.
+  // Checked after each turn, so no turn ever begins on a board that cannot take a
+  // token — the placement action can never dead-end.
+  "flow": {
+    "start": "place",
+    "endWhen": [
+      { "eq": [ { "count": { "zone": "pouch" } }, 0 ] },
+      { "lte": [ { "count": { "kind": "cell", "zone": "board:a", "counter": { "terrain": { "eq": 0 } } } }, 2 ] },
+      { "lte": [ { "count": { "kind": "cell", "zone": "board:b", "counter": { "terrain": { "eq": 0 } } } }, 2 ] }
+    ],
+    "phases": [ { "id": "place", "turns": { "first": "a" } } ]
+  },
+
+  // SCORING — four of Harmonies' rulebook scorings (p.9), each authored purely in
+  // data over the hex board, every one cross-checked against an independent
+  // reference in the tests:
+  //
+  //   Buildings — 5 per red (terrain 6) cell adjacent to >=3 DIFFERENT colours.
+  //     Per red cell: spread(seed=$it, via hexAdj, maxSteps 1) is the cell + its
+  //     <=6 neighbours; `not:[$it]` drops the cell; empties (terrain 0) count for
+  //     nothing. distinct = sum over colours 1..6 of min(1,#of that colour);
+  //     points = 5*min(1,max(0,distinct-2)). (Needs the `$it` spread seed —
+  //     docs/vocabulary-changes.md 2026-11-20.)
+  //   Fields — 5 per contiguous group of >=2 yellow cells: `components` (min 2).
+  //   Islands — 5 per non-blue component (water Side B): `components` (min 1).
+  //   River — the best blue string by shortest-path length (water Side A):
+  //     `diameter` of the blue cells, through the 0/2/5/8/11/15(+4) points table.
+  //
+  // `components` and `diameter` are the connected-component reductions added in
+  // docs/vocabulary-changes.md (2026-11-20). Still NOT authorable: Trees/Mountains
+  // heights (need token stacking) and the Animal-card habitat patterns (need the
+  // rotation pattern-match primitive).
+  "scoring": {
+    "lines": [
+      {
+        "id": "buildings",
+        "value": {
+          "sum": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 6 } } },
+          "each": {
+            "mul": [ 5, { "min": [ 1, { "max": [ 0, { "sub": [
+              { "add": [
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 1 } } } } ] },
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 2 } } } } ] },
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 3 } } } } ] },
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 4 } } } } ] },
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 5 } } } } ] },
+                { "min": [ 1, { "count": { "spread": { "seed": "$it", "via": "hexAdj", "maxSteps": 1 }, "not": ["$it"], "counter": { "terrain": { "eq": 6 } } } } ] }
+              ] },
+              2 ] } ] } ] } ]
+          }
+        }
+      },
+
+      // FIELDS (rulebook p.9): 5 points per contiguous group of >=2 yellow (terrain 5) cells.
+      // `components` is the connectivity analogue of `groups`: partition the yellow cells into
+      // connected regions over hexAdj, count those of size >= 2, times 5.
+      {
+        "id": "fields",
+        "value": { "mul": [ 5, { "components": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 5 } } }, "via": "hexAdj", "min": 2 } ] }
+      },
+
+      // ISLANDS (water Side B, rulebook p.9): 5 points per island — each group of non-blue cells
+      // separated from the others by blue (terrain 1). Connected components of the non-blue cells.
+      {
+        "id": "islands",
+        "value": { "mul": [ 5, { "components": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "neq": 1 } } }, "via": "hexAdj", "min": 1 } ] }
+      },
+
+      // RIVER (water Side A, rulebook p.9): score the BEST blue string by its length along the
+      // shortest path between its two ends (the component's diameter, in cells). Points per length:
+      // 0,2,5,8,11,15 for 1..6, then +4 per cell beyond 6. The non-linear table is a sum of step
+      // functions step(d,k)=min(1,max(0,d-(k-1))) over the diameter d, plus the linear tail.
+      // (Islands Side B and River Side A are the two board sides; both are shown to exercise both
+      // new reductions — a real game uses one side.)
+      {
+        "id": "river",
+        "value": { "add": [
+          { "mul": [ 2, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 1 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 2 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 3 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 4 ] } ] } ] } ] },
+          { "mul": [ 4, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 5 ] } ] } ] } ] },
+          { "mul": [ 4, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 6 ] } ] } ] }
+        ] }
+      },
+
+      // ANIMAL HABITAT (rulebook p.5–6): an Animal card scores once per completed Habitat — a fixed
+      // arrangement of specific tokens, matched in ANY of the 6 hex rotations. `pattern` is that
+      // match: cells carry axial q/r, and the engine rotates the template's offsets over the hex
+      // symmetry group (geometry it may know; the shape and colours are data). This sample habitat is
+      // a green (terrain 4) cell with a blue (1) and a gray (2) in two adjacent directions — a bent
+      // trio — worth 7 per occurrence. (Token stacking/heights are still omitted, so height-specific
+      // habitats are out; the rotation matching is the point.)
+      {
+        "id": "animal",
+        "value": { "mul": [ 7, {
+          "pattern": { "kind": "cell", "zone": "board:$you" },
+          "cells": [
+            { "dq": 0, "dr": 0, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 4 ] } },
+            { "dq": 1, "dr": 0, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 1 ] } },
+            { "dq": 0, "dr": 1, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 2 ] } }
+          ]
+        } ] }
+      }
+    ],
+    "winner": "highest",
+    "tiebreakers": [
+      { "count": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "gte": 1 } } } }
+    ]
+  },
+
+  "checks": {
+    "expect": [
+      { "id": "tokenCount", "value": { "count": { "kind": "token" } }, "equals": 120 },
+      { "id": "cellCount",  "value": { "count": { "kind": "cell" } },  "equals": 38 }
+    ],
+    "invariants": [
+      { "id": "tokensConserved", "holds": { "eq": [ { "count": { "kind": "token" } }, 120 ] } },
+      { "id": "cellsConserved",  "holds": { "eq": [ { "count": { "kind": "cell" } }, 38 ] } },
+      // Every placement fills one cell and sends one token to the discard, so the
+      // count of filled cells must always equal the count of discarded tokens.
+      { "id": "placementsMatchDiscards", "holds": { "eq": [
+        { "count": { "kind": "cell", "counter": { "terrain": { "gte": 1 } } } },
+        { "count": { "zone": "discard" } }
+      ] } }
+    ]
+  }
+}

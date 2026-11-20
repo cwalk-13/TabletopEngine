@@ -10,9 +10,10 @@ namespace EverdellDuo.Tests;
 public class GoldenMasterTests
 {
     private const ulong Seed = 20261118;
-    // Re-recorded in slice 15 when checks.metrics was added to the definition (metrics do not change
-    // play — the 170 actions are identical — only the embedded definition hash and the derived hashes).
-    private const string FinalHash = "04d58a3ebe7ab9d5971aade9cc464d4bbf301cb883d8420f486c00787aee2f58";
+    // Re-recorded 2026-11-20 when `$this` became resolvable as a Target (docs/vocabulary-changes.md):
+    // Crane and Innkeeper's `giveUp { from: "$this" }` discounts became payable, adding cost-solver
+    // options mid-game, so the seed re-derives a different — still valid — competitive game and hash.
+    private const string FinalHash = "5df0fdd961524e680cc1b4c46565fb314df976c9624580c67e0ff79fbe41271e";
 
     private static string GoldenPath() => Path.Combine(AppContext.BaseDirectory, "golden.record.json");
 

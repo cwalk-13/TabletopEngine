@@ -504,6 +504,57 @@ public class CostScenarioTests
         Assert.False(CanPay(engine, state));                     // only the card itself is in 'target', and it is barred
     }
 
+    [Fact]
+    public void AModifierPricedByGivingUpItselfIsOfferedAndConsumesTheCarrier()
+    {
+        // Everdell's Crane and Innkeeper (games/everdell-duo/cards/blue.json): a cost modifier whose
+        // PRICE is `giveUp { from: "$this" }` — the carrier surrenders itself to grant the discount.
+        // GiveUp.From is a Target, and $this now resolves to the carrier, so the give-up has a
+        // candidate (the card itself), the price is payable, and the modifier is offered. Before the
+        // $this fix the give-up resolved to the empty set, the price was unpayable, and the discount
+        // could never be selected (docs/vocabulary-changes.md).
+        var json = Lab(
+            """
+            { "id": "berry", "scope": "player", "start": 3 },
+            { "id": "twig", "scope": "player", "start": 0 },
+            { "id": "resin", "scope": "player", "start": 0 }
+            """,
+            """
+            "crane": { "kind": "building", "abilities": [
+              { "type": "costModifier", "id": "crane", "group": "star", "appliesTo": { "kind": "card" },
+                "change": { "type": "reduce", "any": 3 },
+                "price": { "giveUp": [ { "from": "$this", "to": "discard" } ] } } ] },
+            "widget": { "kind": "card", "cost": { "counters": { "berry": 3 } } }
+            """,
+            """
+            { "zone": "city", "def": "crane", "perSeat": true },
+            { "zone": "target", "def": "widget" }
+            """);
+        var engine = Load(json);
+        var state = New(engine);
+        var crane = Zone(state, "city:a").Single();              // seat a's crane is the carrier
+
+        // Stage 0 OFFERS the crane discount: its price (give up $this = the crane) is now payable.
+        var stage0 = Act(engine, state, "buy");
+        var craneKey = Keys(engine, stage0.State).SingleOrDefault(k => k.Contains("crane", StringComparison.Ordinal));
+        Assert.False(string.IsNullOrEmpty(craneKey),
+            $"crane discount was not offered (options: {string.Join(",", Keys(engine, stage0.State))})");
+
+        // Take it, draining any forced vector/give-up stage, and commit.
+        var s = Choose(engine, stage0.State, craneKey!).State;
+        while (s.Decision is { Kind: DecisionKind.Choice })
+        {
+            var keys = Keys(engine, s);
+            s = Choose(engine, s, keys.FirstOrDefault(k => k != Choices.Done) ?? Choices.Done).State;
+        }
+
+        // reduce any:3 covered the whole 3-berry cost (0 paid), and the crane went to discard as the price.
+        Assert.Equal(3, Counter(s, "berry"));
+        Assert.Contains(crane, Zone(s, "discard"));
+        Assert.DoesNotContain(crane, Zone(s, "city:a"));
+        Assert.Equal(1, Counter(s, "marker"));
+    }
+
     // ---- price, onUse, canPay ------------------------------------------------------------
 
     [Fact]

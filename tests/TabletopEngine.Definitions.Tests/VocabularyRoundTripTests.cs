@@ -74,6 +74,13 @@ public class VocabularyRoundTripTests
     [Fact] public void CounterTypesExpr() => AssertRoundTrips(new CounterTypesExpr("resource", new HolderRef("$you", null, null), 2));
     [Fact] public void SumExpr() => AssertRoundTrips(new SumExpr(new Target(null, EmptySelector() with { Kind = ["card"] }), new PropExpr("points", new EntityRef("$it", null, null))));
     [Fact] public void GroupsExpr() => AssertRoundTrips(new GroupsExpr(new Target(null, EmptySelector() with { Kind = ["card"] }), "color", 3));
+    [Fact] public void ComponentsExpr() => AssertRoundTrips(new ComponentsExpr(new Target(null, EmptySelector() with { Kind = ["cell"] }), "hexAdj", 2));
+    [Fact] public void DiameterExpr() => AssertRoundTrips(new DiameterExpr(new Target(null, EmptySelector() with { Kind = ["cell"] }), "hexAdj"));
+    [Fact] public void PatternExpr() => AssertRoundTrips(new PatternExpr(
+        new Target(null, EmptySelector() with { Kind = ["cell"] }),
+        [new PatternCell(0, 0, new CompareCond(CompareOp.Eq, new PropExpr("c", new EntityRef("$it", null, null)), new ConstExpr(1))),
+         new PatternCell(1, 0, new CompareCond(CompareOp.Eq, new PropExpr("c", new EntityRef("$it", null, null)), new ConstExpr(2)))],
+        true));
     [Fact] public void PropExpr() => AssertRoundTrips(new PropExpr("points", new EntityRef("$it", null, null)));
     [Fact] public void ValueExpr() => AssertRoundTrips(new ValueExpr("bonus", new EntityRef("$this", null, null)));
 

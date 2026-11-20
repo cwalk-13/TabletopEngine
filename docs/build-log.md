@@ -1229,3 +1229,195 @@ over slice 11's ~330 ms correctness fuzz.
 
 This closes the balance feature (08 slices 13–15). Slice 16 (non-random greedy/heuristic agents, to
 sharpen the cost-tuning signal random play is weak at) remains the optional follow-up.
+
+## Slice 12 Continued. gate (Agent E) Spatial Game testing (Harmonies) — 2026-11-19, branch `engine/spatial-game`
+
+**Result: the gate did NOT pass clean. Harmonies' scoring is not authorable on the landed engine,
+and the gate pins exactly why — a precise, previously-unreported gap in the landed Layer-1 `spread`
+(docs/engine-design/09-spatial-extension.md), plus the three spatial gaps §09 already anticipated.**
+The *spatial scaffolding* — a 19-cell hex board as a `tables` adjacency, token placement, and the
+rulebook end-game — IS authorable and fuzzes clean, and a selector-seeded `spread` runs correctly in
+committed data (cross-checked). But every one of Harmonies' five scorings is a per-cell / per-region
+spatial fold, and none can be expressed. **Zero `src/` changes** (source scan clean); the gaps below
+are reported as proposed general ops with op-level tests, per the brief — not implemented.
+
+This is the first game to drive `spread` from committed game data (the §7.2 spike proved it at the
+`ResolveSelector` level only). Harmonies is the §09 probe game (`09`, §0 table), so exercising it was
+always the real test of whether Layer 1 landed in a *usable* form. It did not, quite.
+
+**What was authored (committed, all green).** `games/harmonies/` — `game.json` (2 seats, a `terrain`
+entity-counter: 0 empty, 1 blue…6 red; flow; `waterReach` score; checks), `zones.json` (pouch,
+discard, per-player `board` of 19 slots; `tables.hexAdj`; the `emptyCell` selector), `entities.json`
+(the 120 rulebook tokens — 23 blue / 23 gray / 21 brown / 19 green / 19 yellow / 15 red — plus the
+cell def), `setup.json`, `actions.json` (one `place`). Cross-referenced against the official rulebook
+(the EN press kit): token counts, the 5×3 central draft, placement/stacking, and the end-game (pouch
+empty, or a board down to ≤2 empty cells) are the rulebook's. **Model:** cells are entities occupying
+the board's slots 0–18 (a radius-2 axial hexagon: 6 corners deg-3, 6 edges deg-4, 7 interior deg-6);
+`spread` walks them via `hexAdj`. A cell's contents are the mutable `terrain` counter (props are
+fixed), the same pattern the Crazy Eights gate used for the called suit. **Abstraction (documented in
+`actions.json`):** the gate places ONE flat token per turn rather than drafting 3-and-stacking — it
+isolates the spatial scoring and keeps the fuzz dead-end-free; neither dropped piece is a
+spatial-engine question (host-stacking already exists; the central draft is ordinary choice).
+
+**The foundational gap — `spread` cannot be seeded from the fold element `$it`.**
+`SpreadSpec.Seed` is a `Target`. `Evaluator.ResolveTarget` resolves a `Target` only two ways: a
+`Vars`-bound `$var` (`env.Vars[...]`, set by `forEach`/`let`/`roll` — all **effects**), or a nested
+`Select`or. It never resolves `$it`, because the fold element lives in `env.It` (a separate field),
+reachable only through `ResolveEntity` for an `EntityRef`, never through `ResolveTarget`. But
+`sum`'s `each` and a selector's `if` bind the current element **only** as `env.It`
+(`Evaluator.cs:57`, `:596`). So a `spread` seeded `{"seed": "$it"}` resolves to the empty set, and
+every per-cell scorer silently scores 0. Harmonies' Buildings rule (5 per red cell adjacent to ≥3
+distinct colours) is exactly this shape; authored faithfully, it returned 0 where the hand-computed
+answer was 15 (reds at slots 6/10/14, each with ≥3 distinct neighbours) — caught by the cross-check
+test, not guessed. The §7.2 spike worked only because it seeded from a `Vars`-bound action variable;
+scoring has no such binding.
+- **Proposed fix (general, minimal):** make `$it` a first-class `Target` — in `ResolveTarget`, when
+  the var is the `it` sigil, return `[env.It]` (symmetry with `ResolveEntity`’s existing `$it`
+  handling). One branch, no new vocabulary; `$it` becomes usable wherever a `Target` is, not just in
+  `spread`. (Alternative: a `sum`/`groups` variant that also binds the element into `Vars` under a
+  name the seed can reference — larger, and still leaves bare `$it` targets broken.)
+- **Proposed op-level test:** a `sum` over a hand-built 3-cell line that seeds `spread(seed:$it,
+  maxSteps 1)` per element and sums a neighbour-derived value — asserts the known total (e.g.
+  Buildings == 5 on the fixture), **red before** the change (0), **green after**. The committed
+  `SpreadWaterReachMatchesIndependentReference` test is the same cross-check for the *working*
+  (selector-seeded) form, and would extend to this fixture once the seed is fixed.
+
+**The three spatial scorings §09 already flagged (still blocked, now concretely forced by a game).**
+- **Distance-labeled `spread` — the River (Side A).** Score = length of the best blue string by
+  *shortest path*, ends included (0/2/5/8/11/15 for 1–6, +4 per token beyond 6). Landed `spread`
+  returns a membership set, not per-node BFS depth, so path length is inexpressible (§09 §7.1 names
+  this a deferred, additive follow-up). *Op-level test:* a 1×7 blue line → river length 6 → 15, with
+  a branch excluded from the shortest path.
+- **Connected-component / partition reduction — Fields and Islands.** Fields = 5 per contiguous
+  yellow group (≥2); Islands (Side B) = 5 per non-blue component. `spread` yields one region per
+  seed, but there is no fold over *disjoint* components, so summing per-cell overcounts, and
+  `groups`-by-prop can't group by connectivity. *Proposed:* a `regions` reduction —
+  `{"regions": <seeds>, "via": "hexAdj", "same": <cond>, "each": <expr in $size>}` — partition into
+  components, reduce each once. *Op-level test:* two blue blobs of sizes 3 and 5 → components {3,5};
+  the rulebook's 4-island board → 20.
+- **Rotation-invariant local pattern-match — Animal cards.** A Habitat is a fixed arrangement of
+  specific colours (and exact Tree/Mountain heights) matched in any of the 6 hex rotations (§09 §9
+  open question). `spread` expresses connectivity, not "these relative offsets hold these contents."
+  *Proposed:* a `pattern`/`matches` selector over a declared template of relative axial offsets +
+  required contents, quantified over the board and the hex symmetry group. *Op-level test:* an
+  L-shaped (blue,blue,gray) template → correct match count incl. rotations, non-matches rejected.
+
+(Stacking height-tables for Trees/Mountains/Buildings are **not** an engine gap — authorable via the
+existing host-stacking plus `min`/`max` step-tables; omitted only to keep the gate's flat placement
+dead-end-free.)
+
+**What the landed `spread` DOES express, and the game's actual score.** A traversal seeded from a
+**selector** works end-to-end. The committed `waterReach` score is that form: `count( spread(seed =
+all blue cells, via hexAdj, maxSteps 1) )` — the water footprint plus its one-cell border. It is a
+connectivity proxy, not one of the five official rules; it is there so the gate proves `spread` runs
+*correctly* in committed data, cross-checked against an independent BFS-1 reference over 48 seats
+(24 seeds × 2 seats), every one matching, with positive reaches occurring.
+
+**Proofs.** `validate` OK (hash `4ff3b0bc7210…`). **15,000 random games** (5,000 each at seeds
+1/2/42) invariant-clean — no faults, no dead ends, no view leaks, author invariants hold (120 tokens
+and 38 cells conserved; filled cells always equal discarded tokens), every effect node reached,
+~24 ms/game. Source scan clean (no `harmonies` under `src/`). `dotnet build -c Release` 0 warnings;
+**full suite 98 pass** incl. new `tests/Harmonies.Tests` (validate + 1,000-game fuzz + the spread
+cross-check, CI-enforced); no existing test perturbed.
+
+**How to run it.**
+```
+dotnet run --project src/TabletopEngine.Cli -- validate games/harmonies
+dotnet run -c Release --project src/TabletopEngine.Cli -- simulate games/harmonies --games 5000 --seed 1
+dotnet test tests/Harmonies.Tests/Harmonies.Tests.csproj -c Release
+grep -rin harmonies src/    # source scan — expect no matches
+```
+
+**Bottom line.** Layer 1's `spread` is real and correct, but it landed reachable only from a
+`Vars`-bound seed (param-ranging / legality), not from the `$it` of a scoring or selector fold —
+which is the one place board-scoring games need it. Harmonies cannot be scored until that one seed
+gap closes; the other three spatial scorings then need the distance, partition and pattern primitives
+above. Each is a general, additive change with the op-level test named here, and `src/` is untouched.
+
+## Spatial follow-up (Agent E) — the `$it`-seed fix landed — 2026-11-20, branch `engine/spatial-game`
+
+The foundational gap above is **closed**, as a general vocabulary change with an op-level test
+(`docs/vocabulary-changes.md`, 2026-11-20). `Evaluator.ResolveTarget` now resolves `$it` → `env.It`
+before the `Vars` lookup, mirroring `ResolveEntity`, which already did so for an `EntityRef`. One file
+(`src/TabletopEngine.Core/Engine/Evaluator.cs`), no new vocabulary, public surface unchanged; it only
+adds resolution where a `Target` was previously empty, so nothing else moves.
+
+Scoped to `$it`, **not** `$this`: the same asymmetry exists for `$this`, but extending it is not inert
+— Everdell's `giveUp { from: "$this" }` prices (`cards/blue.json:44,82`, `GiveUp.From` is a `Target`)
+currently resolve empty (a silently free discount), and resolving `$this` would change those costs and
+break the pinned golden master. That is a real latent Everdell bug, left for a separate change and
+flagged in `vocabulary-changes.md`. The `$it` fix is inert on every existing game (full suite
+unchanged); `$it` is only ever bound mid-fold.
+
+**With that, Harmonies' Buildings score (rulebook p.9) is authored in pure data** — `sum` over red
+cells, each scoring `spread(seed:$it, via hexAdj, maxSteps 1)` minus itself, 5 points when ≥3 distinct
+neighbour colours. `games/harmonies/game.json` now scores Buildings (replacing the `waterReach`
+connectivity proxy the gate shipped before the fix). Op-level proof:
+`SpreadSelectorTests.SpreadSeedsFromTheFoldElementIt` (spread seeded from `$it` on the 5-cell path
+board); end-to-end proof: the Harmonies cross-check matches an independent Buildings reference across
+48 seats (it was 0 everywhere before). **Full suite green, 0 warnings; no existing test perturbed.**
+Validate hash `76bc4025a55b…`; fuzz still clean; source scan still clean (the fix is engine-general,
+names no game).
+
+**Still open (unbuilt):** the other three spatial scorings — distance-labeled `spread` (River),
+a components/partition reduction (Fields, Islands), and rotation-invariant pattern-match (Animal
+cards) — plus stacking height-tables (authorable, not a gap). The `$it`-seed fix is the prerequisite
+all of them now build on: each needs to seed or fold from the element being scored, which a `Target`
+can finally name.
+
+## Spatial follow-up (Agent E) — `components` + `diameter`: Fields, Islands, River — 2026-11-20, branch `engine/spatial-game`
+
+Two more of the three spatial gaps are **closed**, as one general vocabulary change with op-level
+tests (`docs/vocabulary-changes.md`, 2026-11-20): `components` (connected-component count, the graph
+analogue of `groups`) and `diameter` (the longest shortest path within a component, in cells). Both
+are pure read-only reductions over a `tables` adjacency, reusing `spread`'s slot model and its
+determinism discipline (List + `ImmutableSortedDictionary`), degrading to 0 on an unknown table.
+`Definitions` records + JSON and one `Evaluator` method each; public surface unchanged.
+
+**Harmonies now scores three more rulebook rules in pure data** (`games/harmonies/game.json`):
+- **Fields** (p.9) — 5 per contiguous yellow group ≥2: `components` with `min` 2.
+- **Islands** (p.9, water Side B) — 5 per non-blue region: `components` of the non-blue cells.
+- **River** (p.9, water Side A) — the best blue string by shortest-path length: `diameter` of the
+  blue cells through the 0/2/5/8/11/15(+4) points table (a sum of step functions on the diameter).
+
+With Buildings (from the `$it` fix) that is four of the five landscape scorings authored and verified.
+Op-level proofs: `SpreadSelectorTests.ComponentsCountsConnectedMemberRegions` /
+`DiameterIsTheLongestShortestPathInCells` (a two-disjoint-path board). End-to-end: the Harmonies
+cross-check now recomputes all four scorings independently and matches the engine across 48 seats,
+every rule firing (`GateTests.SpatialScoresMatchIndependentReferences`). Validate hash `0554c3f31c3e…`;
+fuzz still clean; **full suite green, 0 warnings**; no existing test perturbed.
+
+**Still open (one gap left):** the Animal-card habitats — a fixed arrangement of coloured tokens
+matched in any of the 6 hex rotations — need a rotation-invariant pattern-match, which `spread`/
+`components`/`diameter` (all adjacency-only) cannot express. That is the next and last primitive.
+(Trees/Mountains height scoring is authorable via token stacking, not an engine gap.)
+
+## Spatial follow-up (Agent E) — `pattern`: Animal habitats — all spatial gaps closed — 2026-11-20, branch `engine/spatial-game`
+
+The **last** spatial gap is closed. `pattern` is a rotation-invariant hex pattern-match
+(`docs/vocabulary-changes.md`, 2026-11-20): cells carry axial `q`/`r`, and the reduction counts the
+distinct placements of a template shape on the board, matched in any of the 6 hex rotations (12 with
+`reflect`), each template cell carrying a condition on the cell there. The engine knows only the hex
+rotation group (geometry, which 09 §2 explicitly permits); the shape and colours are authored data.
+`Definitions` records + JSON and one `Evaluator` method (`CountPatterns` + `Orient`); public surface
+unchanged. The Harmonies cells gained `q`/`r` props — each hex is now its own def placed in slot
+order, so coords and the slot-based `hexAdj` stay in lock-step.
+
+**Harmonies now scores a sample Animal habitat** (`games/harmonies/game.json`): a green cell with a
+blue and a gray in two adjacent directions — a bent trio — matched in any rotation, 7 per occurrence
+(`pattern`). Height-specific habitats still wait on token stacking, which is authorable via existing
+host-stacking (not an engine gap) and omitted only to keep the gate's flat placement dead-end-free.
+
+**The spatial extension is complete through Harmonies.** Four engine additions, each a general
+vocabulary change with its own op-level test, took Harmonies from "not authorable" to five of its six
+landscape/animal scorings in pure data, every one cross-checked against an independent reference:
+- `$it` as a `Target` (the seed fix) → **Buildings**;
+- `components` (connected-component count) → **Fields**, **Islands**;
+- `diameter` (longest shortest path) → **River**;
+- `pattern` (rotation-invariant shape match) → **Animal habitats**.
+Only token-stacking height scoring (Trees/Mountains tiers) remains, and that needs no engine change.
+
+Op-level proof: `SpreadSelectorTests.PatternMatchesAHexShapeUpToRotation` (lone-cell dedup, rotation,
+oversize non-match). End-to-end: `GateTests.SpatialScoresMatchIndependentReferences` now cross-checks
+all five scorings across 48 seats, every rule firing. Validate hash `6338f6669734…`; fuzz clean;
+**full suite green, 0 warnings**; no existing test perturbed.
