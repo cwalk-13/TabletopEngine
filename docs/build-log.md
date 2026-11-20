@@ -1333,3 +1333,34 @@ grep -rin harmonies src/    # source scan — expect no matches
 which is the one place board-scoring games need it. Harmonies cannot be scored until that one seed
 gap closes; the other three spatial scorings then need the distance, partition and pattern primitives
 above. Each is a general, additive change with the op-level test named here, and `src/` is untouched.
+
+## Spatial follow-up (Agent E) — the `$it`-seed fix landed — 2026-11-20, branch `engine/spatial-game`
+
+The foundational gap above is **closed**, as a general vocabulary change with an op-level test
+(`docs/vocabulary-changes.md`, 2026-11-20). `Evaluator.ResolveTarget` now resolves `$it` → `env.It`
+before the `Vars` lookup, mirroring `ResolveEntity`, which already did so for an `EntityRef`. One file
+(`src/TabletopEngine.Core/Engine/Evaluator.cs`), no new vocabulary, public surface unchanged; it only
+adds resolution where a `Target` was previously empty, so nothing else moves.
+
+Scoped to `$it`, **not** `$this`: the same asymmetry exists for `$this`, but extending it is not inert
+— Everdell's `giveUp { from: "$this" }` prices (`cards/blue.json:44,82`, `GiveUp.From` is a `Target`)
+currently resolve empty (a silently free discount), and resolving `$this` would change those costs and
+break the pinned golden master. That is a real latent Everdell bug, left for a separate change and
+flagged in `vocabulary-changes.md`. The `$it` fix is inert on every existing game (full suite
+unchanged); `$it` is only ever bound mid-fold.
+
+**With that, Harmonies' Buildings score (rulebook p.9) is authored in pure data** — `sum` over red
+cells, each scoring `spread(seed:$it, via hexAdj, maxSteps 1)` minus itself, 5 points when ≥3 distinct
+neighbour colours. `games/harmonies/game.json` now scores Buildings (replacing the `waterReach`
+connectivity proxy the gate shipped before the fix). Op-level proof:
+`SpreadSelectorTests.SpreadSeedsFromTheFoldElementIt` (spread seeded from `$it` on the 5-cell path
+board); end-to-end proof: the Harmonies cross-check matches an independent Buildings reference across
+48 seats (it was 0 everywhere before). **Full suite green, 0 warnings; no existing test perturbed.**
+Validate hash `76bc4025a55b…`; fuzz still clean; source scan still clean (the fix is engine-general,
+names no game).
+
+**Still open (unbuilt):** the other three spatial scorings — distance-labeled `spread` (River),
+a components/partition reduction (Fields, Islands), and rotation-invariant pattern-match (Animal
+cards) — plus stacking height-tables (authorable, not a gap). The `$it`-seed fix is the prerequisite
+all of them now build on: each needs to seed or fold from the element being scored, which a `Target`
+can finally name.

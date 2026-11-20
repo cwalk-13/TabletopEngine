@@ -487,6 +487,17 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
     {
         if (target.Var is { } variable)
         {
+            // $it is the current fold element (env.It), which lives OUTSIDE Vars — exactly as
+            // ResolveEntity resolves it for an EntityRef. A Target must reach it too, or a
+            // `sum`/`groups`/selector-`if` fold could name its element with an EntityRef but could
+            // not SEED a `spread` from it (the seed is a Target), so no board-scoring game could
+            // spread outward from the cell being scored. See docs/vocabulary-changes.md (Harmonies
+            // forced this).
+            if (variable == "$it")
+            {
+                return env.It is { } it ? [it] : ImmutableArray<EntityId>.Empty;
+            }
+
             return env.Vars.TryGetValue(StripSigil(variable), out var value) && value.Kind == ValueKind.Entities
                 ? value.Entities
                 : ImmutableArray<EntityId>.Empty;

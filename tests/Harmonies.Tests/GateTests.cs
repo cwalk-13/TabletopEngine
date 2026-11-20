@@ -4,20 +4,19 @@ using TabletopEngine.Testing;
 
 namespace Harmonies.Tests;
 
-/// <summary>The spatial anti-drift gate (slice 12 continued): Harmonies, authored as definition
-/// files only on the frozen engine, and the FIRST game to drive the landed Layer-1 <c>spread</c>
-/// primitive from committed data (docs/engine-design/09-spatial-extension.md). These tests are the
-/// CI-enforced form of the <c>validate</c> and <c>simulate</c> CLI proofs in the build log, plus an
-/// independent cross-check that the data-authored <c>spread</c> traversal is actually correct — not
-/// merely fault-free. The build log records what the gate exposed: Harmonies' five real scorings
-/// are NOT authorable on the landed engine (the foundational gap being that <c>spread</c> cannot be
-/// seeded from the fold element <c>$it</c>); the game's <c>waterReach</c> score is the
-/// selector-seeded form of <c>spread</c> that DOES work, included so the primitive is proven in
-/// committed data.</summary>
+/// <summary>The spatial gate: Harmonies, authored as definition files only, and the first game to
+/// drive the landed Layer-1 <c>spread</c> from committed data (docs/engine-design/09-spatial-extension.md).
+/// Authoring it exposed the one gap that blocked every board scorer — <c>spread</c> could not be
+/// seeded from the fold element <c>$it</c> — which is now fixed as a general vocabulary change
+/// (docs/vocabulary-changes.md, 2026-11-20). With that, the rulebook's Buildings score is authorable
+/// in pure data; these tests validate it, fuzz it, and independently cross-check the
+/// <c>spread</c>-computed score — correct, not merely fault-free. (Trees/Mountains, Fields/Islands,
+/// River and Animal cards still need the distance / partition / pattern primitives the build-log
+/// proposes.)</summary>
 public class GateTests
 {
     /// <summary>The definition loads and validates: 2 seats, 1 action (place), 121 entity defs
-    /// (120 tokens + the cell), and the spread-based waterReach score line.</summary>
+    /// (120 tokens + the cell), and the spread-based Buildings score line.</summary>
     [Fact]
     public void DefinitionValidates()
     {
@@ -27,7 +26,7 @@ public class GateTests
         Assert.Equal(2, engine.Definition.Game.Seats.Length);
         Assert.Single(engine.Definition.Actions);
         Assert.Equal(121, engine.Definition.Entities.Count);
-        Assert.Contains(engine.Definition.Scoring.Lines, l => l.Id == "waterReach");
+        Assert.Contains(engine.Definition.Scoring.Lines, l => l.Id == "buildings");
     }
 
     /// <summary>Random games pass every correctness invariant — engine faults, unexpected rejections,
@@ -64,38 +63,47 @@ public class GateTests
         [12, 13, 17], [13, 14, 16, 18], [14, 15, 17],
     ];
 
-    // waterReach computed by hand: every cell that is blue (terrain 1) or neighbours a blue cell —
-    // i.e. spread(seed = blue cells, via hexAdj, maxSteps 1). This is the reference the engine's
-    // selector-seeded spread must equal.
-    private static int ReferenceWaterReach(IReadOnlyDictionary<int, int> terrainBySlot)
+    // The Buildings rule (rulebook p.9) computed by hand: 5 points per red (colour 6) cell adjacent
+    // to >= 3 differently-coloured non-empty neighbours. This is the reference the data-authored
+    // `spread` score (seeded per red cell from $it) must equal.
+    private static int ReferenceBuildings(IReadOnlyDictionary<int, int> terrainBySlot)
     {
-        var reach = new HashSet<int>();
+        var total = 0;
         foreach (var (slot, color) in terrainBySlot)
         {
-            if (color != 1)
+            if (color != 6)
             {
                 continue;
             }
 
-            reach.Add(slot);
+            var colours = new HashSet<int>();
             foreach (var nbr in HexAdj[slot])
             {
-                reach.Add(nbr);
+                var c = terrainBySlot.TryGetValue(nbr, out var cc) ? cc : 0;
+                if (c is >= 1 and <= 6)
+                {
+                    colours.Add(c);
+                }
+            }
+
+            if (colours.Count >= 3)
+            {
+                total += 5;
             }
         }
 
-        return reach.Count;
+        return total;
     }
 
-    /// <summary>The heart of the gate: the game's score is authored entirely in data as a
-    /// <c>spread</c> traversal (seeded from a selector, maxSteps 1) over the hex board, with zero
-    /// engine change. Playing many random games to completion and recomputing the traversal
-    /// independently, the engine's data-authored score matches the reference EVERY time — and across
-    /// the sample the traversal reaches cells (positive scores occur), so the landed spatial
-    /// primitive is proven correct in committed data, not merely crash-free. (The faithful per-cell
-    /// Harmonies scorings need a seed the landed `spread` cannot take — see the build log.)</summary>
+    /// <summary>The heart of the gate: the Buildings score is authored entirely in data as a
+    /// per-red-cell <c>spread</c> (seed = <c>$it</c>, maxSteps 1) over the hex board. Playing many
+    /// random games to completion and recomputing the rule independently, the engine's data-authored
+    /// score matches the reference EVERY time — and across the sample the rule actually fires
+    /// (positive scores occur), so the <c>$it</c>-seeded spatial scoring is proven correct in
+    /// committed data. Before the vocabulary fix this returned 0 for every board (the seed resolved
+    /// empty); the cross-check is what caught it.</summary>
     [Fact]
-    public void SpreadWaterReachMatchesIndependentReference()
+    public void SpreadBuildingScoreMatchesIndependentReference()
     {
         var engine = HarmoniesGame.Load();
         var checkedSeats = 0;
@@ -124,8 +132,8 @@ public class GateTests
                     .Where(e => e.Def == "cell" && e.Owner is { } o && o.Value == seat && e.Slot is not null)
                     .ToDictionary(e => e.Slot!.Value, e => e.Counters.GetValueOrDefault("terrain", 0));
 
-                var expected = ReferenceWaterReach(terrain);
-                var actual = state.Result!.Scores[new PlayerId(seat)].Lines.GetValueOrDefault("waterReach", 0);
+                var expected = ReferenceBuildings(terrain);
+                var actual = state.Result!.Scores[new PlayerId(seat)].Lines.GetValueOrDefault("buildings", 0);
 
                 Assert.Equal(expected, actual);
                 checkedSeats++;
@@ -138,6 +146,6 @@ public class GateTests
 
         Assert.Equal(48, checkedSeats); // 24 seeds x 2 seats, all cross-checked
         Assert.True(positiveScores > 0,
-            "no game in the sample produced a positive waterReach — the spread traversal was never exercised");
+            "no game in the sample produced a positive Buildings score — the $it-seeded spread was never exercised");
     }
 }

@@ -133,4 +133,40 @@ public class SpreadSelectorTests
         // Sanity: the region is a proper, connected subset (the team-2 cell blocks the rest of the path).
         Assert.True(expectedSlots.Count is >= 1 and <= 5);
     }
+
+    /// <summary>A <c>spread</c> can be SEEDED from the fold element <c>$it</c> — the case a scoring
+    /// <c>sum</c>/<c>groups</c> or a selector <c>if</c> needs, where the current entity is bound only
+    /// as <c>env.It</c>. The seed is a <see cref="Target"/>, and <see cref="Evaluator.ResolveTarget"/>
+    /// now resolves <c>$it</c> to that element (mirroring <c>ResolveEntity</c>), so the walk starts at
+    /// the scored cell. Before this fix the seed resolved to the empty set and every per-cell board
+    /// score was silently 0 (Harmonies forced it; docs/vocabulary-changes.md).</summary>
+    [Fact]
+    public void SpreadSeedsFromTheFoldElementIt()
+    {
+        var (engine, state) = Load();
+
+        var cellAtSlot = state.Entities.Values
+            .Where(e => e.Zone.Value == "board" && e.Slot is not null)
+            .ToImmutableSortedDictionary(e => e.Slot!.Value, e => e.Id);
+
+        var ev = new Evaluator(engine.Compiled, state);
+        var seedIt = Empty with { Spread = new SpreadSpec(new Target("$it", null), "adj", null, null, new ConstExpr(1)) };
+
+        // $it bound to the cell at slot 2, as a sum/selector fold binds its element. The walk starts
+        // at slot 2 and reaches its immediate neighbours (slots 1 and 3).
+        var near = ev.ResolveSelector(EvalEnv.ForPlayer(null) with { It = cellAtSlot[2] }, seedIt);
+        Assert.Equal(3, near.Length);
+        Assert.Contains(cellAtSlot[1], near);
+        Assert.Contains(cellAtSlot[2], near);
+        Assert.Contains(cellAtSlot[3], near);
+
+        // Seeding from a different element starts the walk elsewhere (slot 0 reaches only 0 and 1).
+        var fromEnd = ev.ResolveSelector(EvalEnv.ForPlayer(null) with { It = cellAtSlot[0] }, seedIt);
+        Assert.Equal(2, fromEnd.Length);
+        Assert.Contains(cellAtSlot[0], fromEnd);
+        Assert.Contains(cellAtSlot[1], fromEnd);
+
+        // With no $it in scope the seed simply has nothing — empty, not a fault.
+        Assert.Empty(ev.ResolveSelector(EvalEnv.ForPlayer(null), seedIt));
+    }
 }
