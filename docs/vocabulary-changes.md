@@ -152,3 +152,46 @@ discounts payable adds cost-solver options mid-game, so the seed re-derives a di
 valid — competitive game and final-state hash. The Everdell-definition-level per-card coverage
 scenarios (one per card, reaching Crane/Innkeeper's now-live discount nodes) remain part of the
 separately-scoped slice-10 coverage suite.
+
+---
+
+## 2026-11-20 — `components` and `diameter`: connected-component reductions over a `tables` adjacency
+
+**Forced by (Harmonies, spatial gate):**
+
+- **Fields** (5 per contiguous yellow group ≥2), **Islands** (5 per non-blue region), **River** (the
+  best blue string, scored by its shortest-path length). All three fold over the DISJOINT connected
+  components of a cell set — none expressible before.
+
+**Why it was missing.** The landed `spread` returns a membership SET (reachable cells). Harmonies'
+region scorings need the set's *partition into components*: count them (Fields/Islands) or take the
+longest shortest path within one (River). `groups` partitions by a shared prop value, not by
+connectivity, and nothing turned a cell set into graph components or measured a path length. §7.1 of
+09-spatial-extension.md flagged exactly this — "per-group scoring needs a visited-set accumulator" and
+a distance-returning follow-up for the river diameter.
+
+**What changed (general, two new read-only reductions).** `src/TabletopEngine.Definitions` (records +
+JSON) and `src/TabletopEngine.Core/Engine/Evaluator.cs`:
+
+- `ComponentsExpr(Over, Via, Min)` — JSON `{"components": <target>, "via": "<table>", "min": N}` — the
+  number of connected components of the `Over` cells over the `Via` adjacency whose size ≥ `Min`. The
+  graph analogue of `groups` (partition by connectivity instead of by a shared prop).
+- `DiameterExpr(Over, Via)` — JSON `{"diameter": <target>, "via": "<table>"}` — the largest component
+  diameter, counted in CELLS on the longest shortest path, both ends included (a lone cell is 1, no
+  members 0).
+- Both reuse `spread`'s model (members at slots over a `tables` row), determinism-safe (List +
+  `ImmutableSortedDictionary`, never `HashSet`/`Dictionary`), scoped to the members' own slots, and
+  degrade to 0 on an unknown table — exactly like `spread`. Diameter is exact for any component shape
+  (all-pairs BFS over the board-sized component), not only trees (so a double-sweep's tree-only
+  caveat never bites). No new op or control flow; pure expressions, usable anywhere an Expr is.
+
+**Files:** `Expressions.cs` (+2 records), `Json/VocabularyJson.cs` (ReadExpr/WriteExpr),
+`Json/EffectJson.cs` (ExprHeadKeys), `Core/Engine/Evaluator.cs` (2 Eval cases + `Components` /
+`MaxDiameter` / `DiameterNodes`). Public surface unchanged; no existing game or test perturbed.
+
+**Op-level test:** `tests/TabletopEngine.Core.Tests/SpreadSelectorTests.cs ::
+ComponentsCountsConnectedMemberRegions` and `DiameterIsTheLongestShortestPathInCells` — a two-disjoint-path
+board exercising component counts by minimum size and the best-component diameter (including the
+empty-set 0); round-trips in `VocabularyRoundTripTests.cs`. End-to-end,
+`tests/Harmonies.Tests/GateTests.cs :: SpatialScoresMatchIndependentReferences` cross-checks Harmonies'
+Fields, Islands and River (plus Buildings) against hand references across 48 seats, every rule firing.

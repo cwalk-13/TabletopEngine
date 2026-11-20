@@ -29,21 +29,25 @@
     "phases": [ { "id": "place", "turns": { "first": "a" } } ]
   },
 
-  // SCORING — Buildings (rulebook p.9). Now that `spread` can be SEEDED from the
-  // fold element `$it` (docs/vocabulary-changes.md, 2026-11-20 — Harmonies forced
-  // it), this native-Harmonies scoring is authorable with zero further engine
-  // change: 5 points per red (terrain 6) cell adjacent to >=3 DIFFERENT colours.
+  // SCORING — four of Harmonies' rulebook scorings (p.9), each authored purely in
+  // data over the hex board, every one cross-checked against an independent
+  // reference in the tests:
   //
-  //   distinct(neighbours) = sum over colours 1..6 of min(1, #neighbours of colour)
-  //   points(red cell)     = 5 * min(1, max(0, distinct - 2))   -- 5 iff >=3
+  //   Buildings — 5 per red (terrain 6) cell adjacent to >=3 DIFFERENT colours.
+  //     Per red cell: spread(seed=$it, via hexAdj, maxSteps 1) is the cell + its
+  //     <=6 neighbours; `not:[$it]` drops the cell; empties (terrain 0) count for
+  //     nothing. distinct = sum over colours 1..6 of min(1,#of that colour);
+  //     points = 5*min(1,max(0,distinct-2)). (Needs the `$it` spread seed —
+  //     docs/vocabulary-changes.md 2026-11-20.)
+  //   Fields — 5 per contiguous group of >=2 yellow cells: `components` (min 2).
+  //   Islands — 5 per non-blue component (water Side B): `components` (min 1).
+  //   River — the best blue string by shortest-path length (water Side A):
+  //     `diameter` of the blue cells, through the 0/2/5/8/11/15(+4) points table.
   //
-  // Per red cell: spread(seed=$it, via hexAdj, maxSteps 1) is the cell + its <=6
-  // neighbours; `not:[$it]` drops the cell itself; empty neighbours (terrain 0)
-  // contribute nothing. Cross-checked against an independent reference in the tests.
-  //
-  // The other four scorings (Trees/Mountains heights, Fields & Islands components,
-  // the River diameter, Animal-card patterns) still need the distance / partition /
-  // pattern primitives the build-log proposes — only Buildings is unlocked here.
+  // `components` and `diameter` are the connected-component reductions added in
+  // docs/vocabulary-changes.md (2026-11-20). Still NOT authorable: Trees/Mountains
+  // heights (need token stacking) and the Animal-card habitat patterns (need the
+  // rotation pattern-match primitive).
   "scoring": {
     "lines": [
       {
@@ -63,6 +67,39 @@
               2 ] } ] } ] } ]
           }
         }
+      },
+
+      // FIELDS (rulebook p.9): 5 points per contiguous group of >=2 yellow (terrain 5) cells.
+      // `components` is the connectivity analogue of `groups`: partition the yellow cells into
+      // connected regions over hexAdj, count those of size >= 2, times 5.
+      {
+        "id": "fields",
+        "value": { "mul": [ 5, { "components": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 5 } } }, "via": "hexAdj", "min": 2 } ] }
+      },
+
+      // ISLANDS (water Side B, rulebook p.9): 5 points per island — each group of non-blue cells
+      // separated from the others by blue (terrain 1). Connected components of the non-blue cells.
+      {
+        "id": "islands",
+        "value": { "mul": [ 5, { "components": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "neq": 1 } } }, "via": "hexAdj", "min": 1 } ] }
+      },
+
+      // RIVER (water Side A, rulebook p.9): score the BEST blue string by its length along the
+      // shortest path between its two ends (the component's diameter, in cells). Points per length:
+      // 0,2,5,8,11,15 for 1..6, then +4 per cell beyond 6. The non-linear table is a sum of step
+      // functions step(d,k)=min(1,max(0,d-(k-1))) over the diameter d, plus the linear tail.
+      // (Islands Side B and River Side A are the two board sides; both are shown to exercise both
+      // new reductions — a real game uses one side.)
+      {
+        "id": "river",
+        "value": { "add": [
+          { "mul": [ 2, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 1 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 2 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 3 ] } ] } ] } ] },
+          { "mul": [ 3, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 4 ] } ] } ] } ] },
+          { "mul": [ 4, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 5 ] } ] } ] } ] },
+          { "mul": [ 4, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 6 ] } ] } ] }
+        ] }
       }
     ],
     "winner": "highest",

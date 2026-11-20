@@ -486,6 +486,19 @@ internal static class ExprJson
             return new GroupsExpr(ReferenceJson.ReadTarget(groupsNode, $"{path}/groups", ctx), by, min);
         }
 
+        if (obj.TryGetPropertyValue("components", out var componentsNode))
+        {
+            var via = GetRequiredString(obj, "via", path, ctx);
+            var min = GetOptionalInt(obj, "min", 1, path, ctx);
+            return new ComponentsExpr(ReferenceJson.ReadTarget(componentsNode, $"{path}/components", ctx), via, min);
+        }
+
+        if (obj.TryGetPropertyValue("diameter", out var diameterNode))
+        {
+            var via = GetRequiredString(obj, "via", path, ctx);
+            return new DiameterExpr(ReferenceJson.ReadTarget(diameterNode, $"{path}/diameter", ctx), via);
+        }
+
         if (obj.TryGetPropertyValue("prop", out var propNode))
         {
             var of = GetOptionalRef(obj, "of", path, ctx, ReferenceJson.ReadEntityRef) ?? new EntityRef("$it", null, null);
@@ -527,6 +540,8 @@ internal static class ExprJson
         CounterTypesExpr c => new JsonObject { ["counterTypes"] = c.Group, ["of"] = ReferenceJson.WriteHolderRef(c.Of), ["min"] = c.Min },
         SumExpr s => new JsonObject { ["sum"] = ReferenceJson.WriteTarget(s.Over), ["each"] = WriteExpr(s.Each) },
         GroupsExpr g => new JsonObject { ["groups"] = ReferenceJson.WriteTarget(g.Over), ["by"] = g.By, ["min"] = g.Min },
+        ComponentsExpr c => new JsonObject { ["components"] = ReferenceJson.WriteTarget(c.Over), ["via"] = c.Via, ["min"] = c.Min },
+        DiameterExpr d => new JsonObject { ["diameter"] = ReferenceJson.WriteTarget(d.Over), ["via"] = d.Via },
         PropExpr p => new JsonObject { ["prop"] = p.Prop, ["of"] = ReferenceJson.WriteEntityRef(p.Of) },
         ValueExpr v => new JsonObject { ["value"] = v.Name, ["of"] = ReferenceJson.WriteEntityRef(v.Of) },
         ArithExpr a => new JsonObject { [ArithKeyFor(a.Op)] = WriteArray(a.Args, WriteExpr) },

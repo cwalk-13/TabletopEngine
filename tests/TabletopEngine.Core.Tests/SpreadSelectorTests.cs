@@ -195,4 +195,88 @@ public class SpreadSelectorTests
         // With no $this in scope it is empty — not a fault.
         Assert.Empty(ev.ResolveTarget(EvalEnv.ForPlayer(null), thisTarget));
     }
+
+    // A board of two DISJOINT paths over table `line`: slots 0-1-2-3 (a 4-cell path) and 4-5-6 (a
+    // 3-cell path), with no edge between them. `def` components place one of each cell in order, so the
+    // board is exactly c0..c6 at slots 0..6 (no refill duplication). Slot 3 is team 2; the rest team 1.
+    private const string RegionsGame = """
+    {
+      "game": { "id": "regions", "name": "Regions", "version": "1.0.0", "schema": 1, "seats": ["a"], "kinds": ["cell"] },
+      "zones": [ { "id": "board", "layout": "slots", "slots": 7 } ],
+      "tables": { "line": [ [1], [0, 2], [1, 3], [2], [5], [4, 6], [5] ] },
+      "entities": {
+        "c0": { "kind": "cell", "props": { "team": 1 } },
+        "c1": { "kind": "cell", "props": { "team": 1 } },
+        "c2": { "kind": "cell", "props": { "team": 1 } },
+        "c3": { "kind": "cell", "props": { "team": 2 } },
+        "c4": { "kind": "cell", "props": { "team": 1 } },
+        "c5": { "kind": "cell", "props": { "team": 1 } },
+        "c6": { "kind": "cell", "props": { "team": 1 } }
+      },
+      "setup": {
+        "components": [
+          { "def": "c0", "zone": "board" }, { "def": "c1", "zone": "board" }, { "def": "c2", "zone": "board" },
+          { "def": "c3", "zone": "board" }, { "def": "c4", "zone": "board" }, { "def": "c5", "zone": "board" },
+          { "def": "c6", "zone": "board" }
+        ],
+        "steps": []
+      },
+      "flow": { "start": "play", "phases": [ { "id": "play", "turns": { "first": "a" } } ] },
+      "scoring": { "lines": [] }
+    }
+    """;
+
+    private static (GameEngine Engine, GameState State) LoadRegions()
+    {
+        var def = DefinitionJson.ReadDefinition(
+            new Dictionary<string, string> { ["game.json"] = RegionsGame }, out var report);
+        Assert.True(report.IsValid, string.Join("; ", report.Diagnostics.Select(d => d.Code + " " + d.Message)));
+        var load = GameEngine.Load(def);
+        Assert.True(load.Report.IsValid, string.Join("; ", load.Report.Diagnostics.Select(d => d.Code + " " + d.Message)));
+        return (load.Engine!, load.Engine!.NewGame(new GameSetup(1, NoOptions)));
+    }
+
+    // All cells, optionally filtered to a `team` value — the member set for the component tests.
+    private static Target Cells(PropMatch? team = null) => new(null, Empty with
+    {
+        Kind = ["cell"],
+        Where = team is { } m
+            ? ImmutableSortedDictionary<string, PropMatch>.Empty.Add("team", m)
+            : ImmutableSortedDictionary<string, PropMatch>.Empty,
+    });
+
+    private static PropMatch Team(int t) => new(new PropValue(null, t), [], null, null);
+
+    /// <summary><c>components</c> counts the connected components of a member set over the adjacency —
+    /// the graph analogue of <c>groups</c> (Harmonies Fields/Islands). The board is two disjoint paths
+    /// {0,1,2,3} and {4,5,6}; team-2 is just slot 3, which splits team-1 into {0,1,2} and {4,5,6}.</summary>
+    [Fact]
+    public void ComponentsCountsConnectedMemberRegions()
+    {
+        var (engine, state) = LoadRegions();
+        var ev = new Evaluator(engine.Compiled, state);
+        var env = EvalEnv.ForPlayer(null);
+
+        Assert.Equal(2, ev.Eval(env, new ComponentsExpr(Cells(), "line", 1)));       // {0,1,2,3} and {4,5,6}
+        Assert.Equal(1, ev.Eval(env, new ComponentsExpr(Cells(), "line", 4)));       // only {0,1,2,3} has >=4
+        Assert.Equal(0, ev.Eval(env, new ComponentsExpr(Cells(), "line", 5)));
+        Assert.Equal(2, ev.Eval(env, new ComponentsExpr(Cells(Team(1)), "line", 1))); // {0,1,2} and {4,5,6}
+        Assert.Equal(1, ev.Eval(env, new ComponentsExpr(Cells(Team(2)), "line", 1))); // lone {3}
+    }
+
+    /// <summary><c>diameter</c> is the longest shortest path within a component, counted in CELLS (ends
+    /// included) — the Harmonies "best river" number, taken over the best component. The 4-cell path
+    /// gives 4; team-1's best is the 3-cell paths (3); a lone cell is 1; no members is 0.</summary>
+    [Fact]
+    public void DiameterIsTheLongestShortestPathInCells()
+    {
+        var (engine, state) = LoadRegions();
+        var ev = new Evaluator(engine.Compiled, state);
+        var env = EvalEnv.ForPlayer(null);
+
+        Assert.Equal(4, ev.Eval(env, new DiameterExpr(Cells(), "line")));        // best is {0,1,2,3}
+        Assert.Equal(3, ev.Eval(env, new DiameterExpr(Cells(Team(1)), "line"))); // {0,1,2} and {4,5,6}, both 3
+        Assert.Equal(1, ev.Eval(env, new DiameterExpr(Cells(Team(2)), "line"))); // lone {3}
+        Assert.Equal(0, ev.Eval(env, new DiameterExpr(Cells(Team(9)), "line"))); // no members
+    }
 }

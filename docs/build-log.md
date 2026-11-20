@@ -1364,3 +1364,30 @@ a components/partition reduction (Fields, Islands), and rotation-invariant patte
 cards) — plus stacking height-tables (authorable, not a gap). The `$it`-seed fix is the prerequisite
 all of them now build on: each needs to seed or fold from the element being scored, which a `Target`
 can finally name.
+
+## Spatial follow-up (Agent E) — `components` + `diameter`: Fields, Islands, River — 2026-11-20, branch `engine/spatial-game`
+
+Two more of the three spatial gaps are **closed**, as one general vocabulary change with op-level
+tests (`docs/vocabulary-changes.md`, 2026-11-20): `components` (connected-component count, the graph
+analogue of `groups`) and `diameter` (the longest shortest path within a component, in cells). Both
+are pure read-only reductions over a `tables` adjacency, reusing `spread`'s slot model and its
+determinism discipline (List + `ImmutableSortedDictionary`), degrading to 0 on an unknown table.
+`Definitions` records + JSON and one `Evaluator` method each; public surface unchanged.
+
+**Harmonies now scores three more rulebook rules in pure data** (`games/harmonies/game.json`):
+- **Fields** (p.9) — 5 per contiguous yellow group ≥2: `components` with `min` 2.
+- **Islands** (p.9, water Side B) — 5 per non-blue region: `components` of the non-blue cells.
+- **River** (p.9, water Side A) — the best blue string by shortest-path length: `diameter` of the
+  blue cells through the 0/2/5/8/11/15(+4) points table (a sum of step functions on the diameter).
+
+With Buildings (from the `$it` fix) that is four of the five landscape scorings authored and verified.
+Op-level proofs: `SpreadSelectorTests.ComponentsCountsConnectedMemberRegions` /
+`DiameterIsTheLongestShortestPathInCells` (a two-disjoint-path board). End-to-end: the Harmonies
+cross-check now recomputes all four scorings independently and matches the engine across 48 seats,
+every rule firing (`GateTests.SpatialScoresMatchIndependentReferences`). Validate hash `0554c3f31c3e…`;
+fuzz still clean; **full suite green, 0 warnings**; no existing test perturbed.
+
+**Still open (one gap left):** the Animal-card habitats — a fixed arrangement of coloured tokens
+matched in any of the 6 hex rotations — need a rotation-invariant pattern-match, which `spread`/
+`components`/`diameter` (all adjacency-only) cannot express. That is the next and last primitive.
+(Trees/Mountains height scoring is authorable via token stacking, not an engine gap.)

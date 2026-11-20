@@ -56,6 +56,8 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         CountExpr co => CountTarget(env, co.Of),
         SumExpr sum => ResolveTarget(env, sum.Over).Sum(e => Eval(env with { It = e }, sum.Each)),
         GroupsExpr groups => CountGroups(env, groups),
+        ComponentsExpr comp => Components(env, comp.Over, comp.Via).Count(c => c.Count >= comp.Min),
+        DiameterExpr diam => MaxDiameter(env, diam),
         PropExpr prop => GetProp(ResolveEntity(env, prop.Of), prop.Prop)?.Number ?? 0,
         ValueExpr value => EvalNamedValue(env, value),
         ArithExpr ar => Arith(env, ar),
@@ -873,6 +875,134 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         }
 
         return members;
+    }
+
+    /// <summary>Partitions the <paramref name="over"/> cells into connected components over the
+    /// <paramref name="via"/> adjacency — two members share a component iff a path of member-to-member
+    /// adjacency links them. Each component is its member slots. Determinism-safe (List +
+    /// ImmutableSortedDictionary, as <see cref="ResolveSpread"/>), scoped to the members' own slots and
+    /// walked in ascending-slot order so the partition is stable.</summary>
+    private List<List<int>> Components(EvalEnv env, Target over, string via)
+    {
+        var result = new List<List<int>>();
+        if (!_game.Def.Tables.TryGetValue(via, out var adjacency))
+        {
+            return result;
+        }
+
+        var memberSlots = ImmutableSortedDictionary.CreateBuilder<int, bool>();
+        foreach (var id in ResolveTarget(env, over))
+        {
+            if (_state.Entities.TryGetValue(id, out var inst) && inst.Slot is { } s && !memberSlots.ContainsKey(s))
+            {
+                memberSlots.Add(s, true);
+            }
+        }
+
+        var slots = memberSlots.ToImmutable();
+        var visited = new List<int>();
+        foreach (var slot in slots.Keys)
+        {
+            if (visited.Contains(slot))
+            {
+                continue;
+            }
+
+            var component = new List<int>();
+            var frontier = new List<int> { slot };
+            visited.Add(slot);
+            while (frontier.Count > 0)
+            {
+                var current = frontier[0];
+                frontier.RemoveAt(0);
+                component.Add(current);
+                if (current < 0 || current >= adjacency.Length)
+                {
+                    continue;
+                }
+
+                foreach (var nbr in adjacency[current])
+                {
+                    if (slots.ContainsKey(nbr) && !visited.Contains(nbr))
+                    {
+                        visited.Add(nbr);
+                        frontier.Add(nbr);
+                    }
+                }
+            }
+
+            result.Add(component);
+        }
+
+        return result;
+    }
+
+    /// <summary>The largest component diameter among the <paramref name="diam"/> cells' components, in
+    /// cells (edges + 1), or 0 when there are no members. See <see cref="DiameterNodes"/>.</summary>
+    private int MaxDiameter(EvalEnv env, DiameterExpr diam)
+    {
+        if (!_game.Def.Tables.TryGetValue(diam.Via, out var adjacency))
+        {
+            return 0;
+        }
+
+        var best = 0;
+        foreach (var component in Components(env, diam.Over, diam.Via))
+        {
+            var d = DiameterNodes(component, adjacency);
+            if (d > best)
+            {
+                best = d;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>One component's diameter — the longest shortest path within it, counted in CELLS (its
+    /// edge length + 1, so a lone cell is 1). BFS from every member (eccentricity) and take the max,
+    /// which is exact for any shape; the component is board-sized, so all-pairs BFS is cheap.
+    /// Determinism-safe (List only).</summary>
+    private static int DiameterNodes(List<int> component, ImmutableArray<ImmutableArray<int>> adjacency)
+    {
+        if (component.Count <= 1)
+        {
+            return component.Count; // 0 members -> 0, a lone cell -> 1
+        }
+
+        var diameterEdges = 0;
+        foreach (var start in component)
+        {
+            var reached = new List<int> { start };
+            var distance = new List<int> { 0 };
+            var head = 0;
+            while (head < reached.Count)
+            {
+                var slot = reached[head];
+                var d = distance[head];
+                head++;
+                if (d > diameterEdges)
+                {
+                    diameterEdges = d;
+                }
+
+                if (slot < 0 || slot >= adjacency.Length)
+                {
+                    continue;
+                }
+
+                foreach (var nbr in adjacency[slot])
+                {
+                    if (component.Contains(nbr) && !reached.Contains(nbr))
+                    {
+                        reached.Add(nbr);
+                        distance.Add(d + 1);
+                    }
+                }
+            }
+        }
+
+        return diameterEdges + 1;
     }
 
     private PropValue? GetProp(EntityId? entity, string propName)

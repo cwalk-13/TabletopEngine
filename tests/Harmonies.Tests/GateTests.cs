@@ -1,4 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using TabletopEngine.Core;
 using TabletopEngine.Testing;
 
@@ -26,7 +29,10 @@ public class GateTests
         Assert.Equal(2, engine.Definition.Game.Seats.Length);
         Assert.Single(engine.Definition.Actions);
         Assert.Equal(121, engine.Definition.Entities.Count);
-        Assert.Contains(engine.Definition.Scoring.Lines, l => l.Id == "buildings");
+        foreach (var line in new[] { "buildings", "fields", "islands", "river" })
+        {
+            Assert.Contains(engine.Definition.Scoring.Lines, l => l.Id == line);
+        }
     }
 
     /// <summary>Random games pass every correctness invariant — engine faults, unexpected rejections,
@@ -63,13 +69,13 @@ public class GateTests
         [12, 13, 17], [13, 14, 16, 18], [14, 15, 17],
     ];
 
-    // The Buildings rule (rulebook p.9) computed by hand: 5 points per red (colour 6) cell adjacent
-    // to >= 3 differently-coloured non-empty neighbours. This is the reference the data-authored
-    // `spread` score (seeded per red cell from $it) must equal.
-    private static int ReferenceBuildings(IReadOnlyDictionary<int, int> terrainBySlot)
+    // ---- Independent references for each scoring, computed by hand over HexAdj ----
+
+    // Buildings (p.9): 5 per red (6) cell adjacent to >= 3 differently-coloured non-empty neighbours.
+    private static int ReferenceBuildings(IReadOnlyDictionary<int, int> terrain)
     {
         var total = 0;
-        foreach (var (slot, color) in terrainBySlot)
+        foreach (var (slot, color) in terrain)
         {
             if (color != 6)
             {
@@ -79,7 +85,7 @@ public class GateTests
             var colours = new HashSet<int>();
             foreach (var nbr in HexAdj[slot])
             {
-                var c = terrainBySlot.TryGetValue(nbr, out var cc) ? cc : 0;
+                var c = terrain.GetValueOrDefault(nbr, 0);
                 if (c is >= 1 and <= 6)
                 {
                     colours.Add(c);
@@ -95,19 +101,102 @@ public class GateTests
         return total;
     }
 
-    /// <summary>The heart of the gate: the Buildings score is authored entirely in data as a
-    /// per-red-cell <c>spread</c> (seed = <c>$it</c>, maxSteps 1) over the hex board. Playing many
-    /// random games to completion and recomputing the rule independently, the engine's data-authored
-    /// score matches the reference EVERY time — and across the sample the rule actually fires
-    /// (positive scores occur), so the <c>$it</c>-seeded spatial scoring is proven correct in
-    /// committed data. Before the vocabulary fix this returned 0 for every board (the seed resolved
-    /// empty); the cross-check is what caught it.</summary>
+    // The slots whose terrain satisfies the predicate — a member set for the component references.
+    private static HashSet<int> Members(IReadOnlyDictionary<int, int> terrain, Func<int, bool> isMember) =>
+        terrain.Where(kv => isMember(kv.Value)).Select(kv => kv.Key).ToHashSet();
+
+    // Connected components of the member slots over HexAdj.
+    private static List<List<int>> RefComponents(HashSet<int> members)
+    {
+        var visited = new HashSet<int>();
+        var components = new List<List<int>>();
+        foreach (var start in members.OrderBy(s => s))
+        {
+            if (!visited.Add(start))
+            {
+                continue;
+            }
+
+            var component = new List<int>();
+            var queue = new Queue<int>();
+            queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                var slot = queue.Dequeue();
+                component.Add(slot);
+                foreach (var nbr in HexAdj[slot])
+                {
+                    if (members.Contains(nbr) && visited.Add(nbr))
+                    {
+                        queue.Enqueue(nbr);
+                    }
+                }
+            }
+
+            components.Add(component);
+        }
+
+        return components;
+    }
+
+    // Fields (p.9): 5 per contiguous yellow group of size >= 2. Islands (p.9): 5 per non-blue component.
+    private static int RefComponentScore(HashSet<int> members, int minSize) =>
+        RefComponents(members).Count(c => c.Count >= minSize) * 5;
+
+    // The max component diameter (cells on the longest shortest path, ends included) — the river length.
+    private static int RefDiameter(HashSet<int> members)
+    {
+        var best = 0;
+        foreach (var component in RefComponents(members))
+        {
+            var comp = component.ToHashSet();
+            var diameterEdges = 0;
+            foreach (var start in component)
+            {
+                var dist = new Dictionary<int, int> { [start] = 0 };
+                var queue = new Queue<int>();
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    var slot = queue.Dequeue();
+                    diameterEdges = Math.Max(diameterEdges, dist[slot]);
+                    foreach (var nbr in HexAdj[slot])
+                    {
+                        if (comp.Contains(nbr) && !dist.ContainsKey(nbr))
+                        {
+                            dist[nbr] = dist[slot] + 1;
+                            queue.Enqueue(nbr);
+                        }
+                    }
+                }
+            }
+
+            best = Math.Max(best, component.Count == 0 ? 0 : diameterEdges + 1);
+        }
+
+        return best;
+    }
+
+    // River points (p.9): 0,2,5,8,11,15 for lengths 1..6, then +4 per cell beyond 6.
+    private static int RiverPoints(int d)
+    {
+        int Step(int k) => d >= k ? 1 : 0;
+        return (2 * Step(2)) + (3 * Step(3)) + (3 * Step(4)) + (3 * Step(5)) + (4 * Step(6)) + (4 * Math.Max(0, d - 6));
+    }
+
+    /// <summary>The heart of the gate: all four board scorings are authored entirely in data over the
+    /// hex board — Buildings as a per-cell <c>spread</c> (seed <c>$it</c>), Fields and Islands as
+    /// <c>components</c> (connected-component counts), the River as <c>diameter</c> (longest shortest
+    /// path). Playing many random games to completion and recomputing each rule independently, the
+    /// engine's data-authored scores match the references EVERY time, and across the sample every rule
+    /// actually fires — so the landed spatial reductions are proven correct in committed data, not
+    /// merely crash-free.</summary>
     [Fact]
-    public void SpreadBuildingScoreMatchesIndependentReference()
+    public void SpatialScoresMatchIndependentReferences()
     {
         var engine = HarmoniesGame.Load();
         var checkedSeats = 0;
-        var positiveScores = 0;
+        var fired = new Dictionary<string, int> { ["buildings"] = 0, ["fields"] = 0, ["islands"] = 0, ["river"] = 0 };
 
         for (var seed = 1UL; seed <= 24; seed++)
         {
@@ -132,20 +221,32 @@ public class GateTests
                     .Where(e => e.Def == "cell" && e.Owner is { } o && o.Value == seat && e.Slot is not null)
                     .ToDictionary(e => e.Slot!.Value, e => e.Counters.GetValueOrDefault("terrain", 0));
 
-                var expected = ReferenceBuildings(terrain);
-                var actual = state.Result!.Scores[new PlayerId(seat)].Lines.GetValueOrDefault("buildings", 0);
-
-                Assert.Equal(expected, actual);
-                checkedSeats++;
-                if (expected > 0)
+                var expected = new Dictionary<string, int>
                 {
-                    positiveScores++;
+                    ["buildings"] = ReferenceBuildings(terrain),
+                    ["fields"] = RefComponentScore(Members(terrain, t => t == 5), 2),
+                    ["islands"] = RefComponentScore(Members(terrain, t => t != 1), 1),
+                    ["river"] = RiverPoints(RefDiameter(Members(terrain, t => t == 1))),
+                };
+
+                var lines = state.Result!.Scores[new PlayerId(seat)].Lines;
+                foreach (var (id, value) in expected)
+                {
+                    Assert.Equal(value, lines.GetValueOrDefault(id, 0));
+                    if (value > 0)
+                    {
+                        fired[id]++;
+                    }
                 }
+
+                checkedSeats++;
             }
         }
 
         Assert.Equal(48, checkedSeats); // 24 seeds x 2 seats, all cross-checked
-        Assert.True(positiveScores > 0,
-            "no game in the sample produced a positive Buildings score — the $it-seeded spread was never exercised");
+        foreach (var (id, count) in fired)
+        {
+            Assert.True(count > 0, $"the '{id}' scoring never produced a positive value — rule not exercised");
+        }
     }
 }
