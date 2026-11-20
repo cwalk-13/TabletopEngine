@@ -494,8 +494,7 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
             // ResolveEntity resolves it for an EntityRef. A Target must reach it too, or a
             // `sum`/`groups`/selector-`if` fold could name its element with an EntityRef but could
             // not SEED a `spread` from it (the seed is a Target), so no board-scoring game could
-            // spread outward from the cell being scored. See docs/vocabulary-changes.md (Harmonies
-            // forced this).
+            // spread outward from the cell being scored. See docs/vocabulary-changes.md.
             if (variable == "$it")
             {
                 return env.It is { } it ? [it] : ImmutableArray<EntityId>.Empty;
@@ -505,7 +504,7 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
             // resolves it for an EntityRef, so a Target must too. A `giveUp { from: "$this" }` price
             // (GiveUp.From is a Target) names the card itself as what it surrenders; without this it
             // resolved to the empty set, so the give-up had no candidate, the price was unpayable, and
-            // the discount could never be taken. See docs/vocabulary-changes.md (Everdell Crane/Innkeeper).
+            // the discount could never be taken. See docs/vocabulary-changes.md.
             if (variable == "$this")
             {
                 return env.This is { } self ? [self] : ImmutableArray<EntityId>.Empty;
