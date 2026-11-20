@@ -169,4 +169,30 @@ public class SpreadSelectorTests
         // With no $it in scope the seed simply has nothing — empty, not a fault.
         Assert.Empty(ev.ResolveSelector(EvalEnv.ForPlayer(null), seedIt));
     }
+
+    /// <summary>A <see cref="Target"/> can also name the CARRYING entity <c>$this</c> (env.This),
+    /// mirroring how <see cref="Evaluator.ResolveEntity"/> resolves <c>$this</c> for an EntityRef. The
+    /// forcing case is Everdell's <c>giveUp { from: "$this" }</c> discount price (Crane, Innkeeper):
+    /// <c>GiveUp.From</c> is a <see cref="Target"/> naming the card being surrendered, and before this
+    /// it resolved to the empty set — an unpayable give-up, so the discount could never be taken.
+    /// See docs/vocabulary-changes.md.</summary>
+    [Fact]
+    public void ResolveTargetResolvesThisToTheCarrier()
+    {
+        var (engine, state) = Load();
+
+        var cellAtSlot = state.Entities.Values
+            .Where(e => e.Zone.Value == "board" && e.Slot is not null)
+            .ToImmutableSortedDictionary(e => e.Slot!.Value, e => e.Id);
+
+        var ev = new Evaluator(engine.Compiled, state);
+        var thisTarget = new Target("$this", null);
+
+        // $this bound as the carrier resolves to exactly that entity (as $it resolves to env.It).
+        var resolved = ev.ResolveTarget(EvalEnv.ForPlayer(null) with { This = cellAtSlot[2] }, thisTarget);
+        Assert.Equal(cellAtSlot[2], Assert.Single(resolved));
+
+        // With no $this in scope it is empty — not a fault.
+        Assert.Empty(ev.ResolveTarget(EvalEnv.ForPlayer(null), thisTarget));
+    }
 }

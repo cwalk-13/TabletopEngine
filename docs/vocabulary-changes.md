@@ -92,14 +92,14 @@ already parsed `"$it"` as a `Target.Var`. Public surface unchanged. The change o
 where a `Target` was previously empty, and `$it` is only ever bound mid-fold, so no prior behaviour
 moves (full suite unchanged).
 
-**Scoped to `$it`, deliberately not `$this`.** `ResolveEntity` resolves `$this` too, so the same
-asymmetry exists for it — but extending `ResolveTarget` to `$this` is **not** inert. Everdell's
-`giveUp { from: "$this" }` prices (`games/everdell-duo/cards/blue.json:44,82` — `GiveUp.From` is a
-`Target`) currently resolve to an *empty* give-up, i.e. a silently free discount; making `$this` a
-`Target` would make those prices actually cost the card, changing the cost solver's legal actions and
-breaking the pinned golden master. That is a real latent Everdell bug, but fixing it is a separate
-change (re-record the golden master, confirm the new costs are intended) and is out of scope for the
-`$it`-seed fix. So `$this` as a `Target` is left as-is and flagged here.
+**Scoped to `$it` here; `$this` followed separately (next section).** `ResolveEntity` resolves
+`$this` too, so the same asymmetry existed for it — but extending `ResolveTarget` to `$this` is
+**not** inert. Everdell's `giveUp { from: "$this" }` prices (`games/everdell-duo/cards/blue.json:44,82`
+— `GiveUp.From` is a `Target`) resolved to an *empty* give-up. That is **not** a free discount (as
+first flagged) but an **unpayable** one: a give-up slot with no candidate makes the modifier
+infeasible (`Costs.AssignGiveUps` returns false), so Crane's and Innkeeper's discounts could never be
+taken — the cards were dead, not free. A real latent Everdell bug; because fixing it re-records the
+pinned golden master, it was split out of the `$it`-seed change and made separately below.
 
 **Op-level test:** `tests/TabletopEngine.Core.Tests/SpreadSelectorTests.cs` ::
 `SpreadSeedsFromTheFoldElementIt` — on the 5-cell path board, a `spread(seed:"$it", maxSteps 1)`
@@ -110,3 +110,45 @@ Harmonies Buildings score (`tests/Harmonies.Tests/GateTests.cs` ::
 seats; it returned 0 everywhere before. (The other Harmonies scorings — Trees/Mountains heights,
 Fields/Islands components, the River diameter, Animal-card patterns — still need the distance,
 partition and pattern primitives proposed in the build log; those remain unbuilt.)
+
+---
+
+## 2026-11-20 — `$this` resolvable as a `Target`: a give-up price can surrender the carrier
+
+**Forced by (Everdell Duo, Crane and Innkeeper):**
+
+- **Crane** (`games/everdell-duo/cards/blue.json:44`) and **Innkeeper** (`:82`) — one-shot discount
+  cards whose cost modifier is priced by giving up the card itself:
+  `price: { giveUp: [ { from: "$this", to: "discard" } ] }`. `GiveUp.From` is a `Target`, resolved by
+  `ResolveTarget` (via `Costs.Eligible`). `$this` was not handled there (only `$it`, from the section
+  above), so it fell through to the `Vars` lookup — which never holds the carrier (the carrier is
+  `env.This`). The candidate set came back empty.
+
+**Why it was missing / what it did.** The same `ResolveTarget`/`ResolveEntity` asymmetry as `$it`:
+`ResolveEntity` resolved `$this` → `env.This`, so every `of`/`to`/`from` counter use of `$this` (the
+`lose`/`transfer`/counter-price uses) worked; only the give-up `Target` did not. An empty give-up slot
+is **not vacuous** — `Costs.AssignGiveUps` returns false when a slot has no eligible entity, so the
+modifier was never feasible and the solver never offered it. Crane and Innkeeper were therefore inert
+1-point cards that each cost a hand card and whose discount could never fire — underpowered, not (as
+first flagged) a free discount. No invariant caught it: the cards still conserve (Crane just stays in
+the city instead of going to discard), there are no dead ends, and `checks.expect` is not evaluated.
+
+**What changed (general, no new vocabulary).** `src/TabletopEngine.Core/Engine/Evaluator.cs` only:
+`ResolveTarget` now resolves `$this` → `[env.This]` (empty when unset) beside the `$it` case,
+mirroring `ResolveEntity`. This closes the last of the same asymmetry; no new op, record or JSON shape
+(the Definitions side already parsed `"$this"` as a `Target.Var`). Public surface unchanged. The
+change only *adds* resolution where a `Target` was previously empty, and `$this`-as-`Target` appears
+nowhere else under `games/` (only Everdell's two give-up prices — the `of`/`to`/`from` uses are
+`EntityRef`/holder, not `Target`), so the blast radius is exactly these two cards.
+
+**Op-level test:** `tests/TabletopEngine.Core.Tests/SpreadSelectorTests.cs ::
+ResolveTargetResolvesThisToTheCarrier` (a `Target` of `$this` resolves to the bound carrier, empty
+when unset) and `tests/TabletopEngine.Core.Tests/CostScenarioTests.cs ::
+AModifierPricedByGivingUpItselfIsOfferedAndConsumesTheCarrier` (the Crane/Innkeeper pattern through
+the real cost solver: the discount is now offered, and taking it surrenders the carrier to discard and
+covers the cost). End-to-end, Everdell's 1,000-game fuzz stays clean and the pinned golden master was
+re-recorded (`tests/EverdellDuo.Tests/GoldenMasterTests.cs`, `golden.record.json`): making the two
+discounts payable adds cost-solver options mid-game, so the seed re-derives a different — still
+valid — competitive game and final-state hash. The Everdell-definition-level per-card coverage
+scenarios (one per card, reaching Crane/Innkeeper's now-live discount nodes) remain part of the
+separately-scoped slice-10 coverage suite.

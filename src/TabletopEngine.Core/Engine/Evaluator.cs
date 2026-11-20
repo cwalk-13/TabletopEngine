@@ -498,6 +498,16 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
                 return env.It is { } it ? [it] : ImmutableArray<EntityId>.Empty;
             }
 
+            // $this is the carrying entity (env.This), also outside Vars — ResolveEntity already
+            // resolves it for an EntityRef, so a Target must too. A `giveUp { from: "$this" }` price
+            // (GiveUp.From is a Target) names the card itself as what it surrenders; without this it
+            // resolved to the empty set, so the give-up had no candidate, the price was unpayable, and
+            // the discount could never be taken. See docs/vocabulary-changes.md (Everdell Crane/Innkeeper).
+            if (variable == "$this")
+            {
+                return env.This is { } self ? [self] : ImmutableArray<EntityId>.Empty;
+            }
+
             return env.Vars.TryGetValue(StripSigil(variable), out var value) && value.Kind == ValueKind.Entities
                 ? value.Entities
                 : ImmutableArray<EntityId>.Empty;
