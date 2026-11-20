@@ -28,8 +28,8 @@ public class GateTests
         Assert.Equal("harmonies", engine.Definition.Game.Id);
         Assert.Equal(2, engine.Definition.Game.Seats.Length);
         Assert.Single(engine.Definition.Actions);
-        Assert.Equal(121, engine.Definition.Entities.Count);
-        foreach (var line in new[] { "buildings", "fields", "islands", "river" })
+        Assert.Equal(139, engine.Definition.Entities.Count); // 120 tokens + 19 distinct hex cells
+        foreach (var line in new[] { "buildings", "fields", "islands", "river", "animal" })
         {
             Assert.Contains(engine.Definition.Scoring.Lines, l => l.Id == line);
         }
@@ -184,6 +184,76 @@ public class GateTests
         return (2 * Step(2)) + (3 * Step(3)) + (3 * Step(4)) + (3 * Step(5)) + (4 * Step(6)) + (4 * Math.Max(0, d - 6));
     }
 
+    // Slot -> axial (q,r), the board's geometry (games/harmonies/entities.json, generated). The
+    // reference for the Animal habitat works in coordinates, INDEPENDENTLY of the engine's own coord
+    // handling and of HexAdj.
+    private static readonly (int Q, int R)[] Coords =
+    [
+        (0, -2), (1, -2), (2, -2), (-1, -1), (0, -1), (1, -1), (2, -1), (-2, 0), (-1, 0), (0, 0),
+        (1, 0), (2, 0), (-2, 1), (-1, 1), (0, 1), (1, 1), (-2, 2), (-1, 2), (0, 2),
+    ];
+
+    private static int? SlotAt(int q, int r)
+    {
+        for (var s = 0; s < Coords.Length; s++)
+        {
+            if (Coords[s].Q == q && Coords[s].R == r)
+            {
+                return s;
+            }
+        }
+
+        return null;
+    }
+
+    private static (int Q, int R) Rotate(int dq, int dr, int steps)
+    {
+        var (q, r) = (dq, dr);
+        for (var i = 0; i < steps; i++)
+        {
+            (q, r) = (-r, q + r);
+        }
+
+        return (q, r);
+    }
+
+    // Animal habitat (sample, p.5–6): a green (4) cell with a blue (1) and a gray (2) in two adjacent
+    // directions — a bent trio — matched in any of the 6 rotations, 7 per distinct placement. Counts
+    // placements by coordinate, deduped by cell-set, the way the engine's `pattern` does.
+    private static int ReferenceAnimal(IReadOnlyDictionary<int, int> terrain)
+    {
+        (int Dq, int Dr, int T)[] template = [(0, 0, 4), (1, 0, 1), (0, 1, 2)];
+        var placements = new HashSet<string>();
+        for (var anchor = 0; anchor < Coords.Length; anchor++)
+        {
+            for (var o = 0; o < 6; o++)
+            {
+                var members = new List<int>();
+                var matched = true;
+                foreach (var (dq, dr, t) in template)
+                {
+                    var (rdq, rdr) = Rotate(dq, dr, o);
+                    if (SlotAt(Coords[anchor].Q + rdq, Coords[anchor].R + rdr) is not { } slot ||
+                        terrain.GetValueOrDefault(slot, 0) != t)
+                    {
+                        matched = false;
+                        break;
+                    }
+
+                    members.Add(slot);
+                }
+
+                if (matched)
+                {
+                    members.Sort();
+                    placements.Add(string.Join(",", members));
+                }
+            }
+        }
+
+        return placements.Count * 7;
+    }
+
     /// <summary>The heart of the gate: all four board scorings are authored entirely in data over the
     /// hex board — Buildings as a per-cell <c>spread</c> (seed <c>$it</c>), Fields and Islands as
     /// <c>components</c> (connected-component counts), the River as <c>diameter</c> (longest shortest
@@ -196,7 +266,7 @@ public class GateTests
     {
         var engine = HarmoniesGame.Load();
         var checkedSeats = 0;
-        var fired = new Dictionary<string, int> { ["buildings"] = 0, ["fields"] = 0, ["islands"] = 0, ["river"] = 0 };
+        var fired = new Dictionary<string, int> { ["buildings"] = 0, ["fields"] = 0, ["islands"] = 0, ["river"] = 0, ["animal"] = 0 };
 
         for (var seed = 1UL; seed <= 24; seed++)
         {
@@ -218,7 +288,8 @@ public class GateTests
             foreach (var seat in engine.Definition.Game.Seats)
             {
                 var terrain = state.Entities.Values
-                    .Where(e => e.Def == "cell" && e.Owner is { } o && o.Value == seat && e.Slot is not null)
+                    .Where(e => engine.Definition.Entities[e.Def].Kind == "cell"
+                                && e.Owner is { } o && o.Value == seat && e.Slot is not null)
                     .ToDictionary(e => e.Slot!.Value, e => e.Counters.GetValueOrDefault("terrain", 0));
 
                 var expected = new Dictionary<string, int>
@@ -227,6 +298,7 @@ public class GateTests
                     ["fields"] = RefComponentScore(Members(terrain, t => t == 5), 2),
                     ["islands"] = RefComponentScore(Members(terrain, t => t != 1), 1),
                     ["river"] = RiverPoints(RefDiameter(Members(terrain, t => t == 1))),
+                    ["animal"] = ReferenceAnimal(terrain),
                 };
 
                 var lines = state.Result!.Scores[new PlayerId(seat)].Lines;

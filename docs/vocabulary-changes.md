@@ -195,3 +195,45 @@ board exercising component counts by minimum size and the best-component diamete
 empty-set 0); round-trips in `VocabularyRoundTripTests.cs`. End-to-end,
 `tests/Harmonies.Tests/GateTests.cs :: SpatialScoresMatchIndependentReferences` cross-checks Harmonies'
 Fields, Islands and River (plus Buildings) against hand references across 48 seats, every rule firing.
+
+---
+
+## 2026-11-20 — `pattern`: rotation-invariant hex pattern-match
+
+**Forced by (Harmonies, spatial gate):**
+
+- **Animal-card Habitats** (rulebook p.5–6) — a fixed arrangement of specific tokens that scores when
+  recreated on the board in ANY of the 6 hex rotations. The one piece 09-spatial-extension.md §9 left
+  open ("rotatable pattern-match … not covered by `spread` alone").
+
+**Why it was missing.** `spread`, `components` and `diameter` are adjacency-only: they fold over who
+is connected to whom, never "what SHAPE sits where." A habitat is geometry — these exact relative
+positions hold these exact contents, up to rotation — which an unlabelled adjacency graph cannot
+express. §9 named it the last open question of the spatial extension.
+
+**What changed (general; geometry the engine may know, not games).** Cells carry axial `q`/`r` props;
+a new read-only `PatternExpr`:
+
+- JSON `{"pattern": <anchor-candidate target>, "reflect": <bool>, "cells": [{"dq":N, "dr":N,
+  "is": <condition>}, …]}` → the number of DISTINCT placements of the template shape: each anchored at
+  an `Over` cell, matched in any of the 6 hex rotations (12 with `reflect`), requiring the board cell
+  at every rotated offset to exist (by its `q`/`r`) and satisfy its condition; placements covering the
+  same cells count once.
+- The engine knows only the hex rotation group — one 60° step is axial (q,r) → (−r, q+r), the mirror
+  is (q,r) → (q, −q−r) — geometry, the same category as "a die has six sides" (09 §2, "the engine may
+  know geometry and graphs; it may not know games"). The shape and the per-cell conditions are
+  authored data; `pattern` names no colour or animal. Determinism-safe (List-based, no
+  `HashSet`/`Dictionary`); the per-cell conditions reuse the existing condition vocabulary on `$it`.
+
+**Files:** `Expressions.cs` (`PatternCell` + `PatternExpr`), `Json/VocabularyJson.cs` (ReadExpr /
+WriteExpr / `WritePattern`), `Json/EffectJson.cs` (ExprHeadKeys), `Core/Engine/Evaluator.cs`
+(`CountPatterns` + `Orient`). The Harmonies cells gained `q`/`r` props (each hex is now its own def,
+placed in slot order). Public surface unchanged; no existing game or test perturbed.
+
+**Op-level test:** `tests/TabletopEngine.Core.Tests/SpreadSelectorTests.cs ::
+PatternMatchesAHexShapeUpToRotation` — on a radius-1 hex patch: a lone cell dedupes its 6 rotations; a
+two-cell template finds its partner only by ROTATING (the literal east offset is the wrong colour); a
+shape too large matches nowhere; round-trip in `VocabularyRoundTripTests.cs`. End-to-end,
+`tests/Harmonies.Tests/GateTests.cs :: SpatialScoresMatchIndependentReferences` scores a sample Animal
+habitat (a green with a blue and a gray in two adjacent directions, any rotation, 7 per occurrence) and
+cross-checks it against an independent coordinate reference across 48 seats.

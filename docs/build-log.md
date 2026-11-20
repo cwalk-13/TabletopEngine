@@ -1391,3 +1391,33 @@ fuzz still clean; **full suite green, 0 warnings**; no existing test perturbed.
 matched in any of the 6 hex rotations — need a rotation-invariant pattern-match, which `spread`/
 `components`/`diameter` (all adjacency-only) cannot express. That is the next and last primitive.
 (Trees/Mountains height scoring is authorable via token stacking, not an engine gap.)
+
+## Spatial follow-up (Agent E) — `pattern`: Animal habitats — all spatial gaps closed — 2026-11-20, branch `engine/spatial-game`
+
+The **last** spatial gap is closed. `pattern` is a rotation-invariant hex pattern-match
+(`docs/vocabulary-changes.md`, 2026-11-20): cells carry axial `q`/`r`, and the reduction counts the
+distinct placements of a template shape on the board, matched in any of the 6 hex rotations (12 with
+`reflect`), each template cell carrying a condition on the cell there. The engine knows only the hex
+rotation group (geometry, which 09 §2 explicitly permits); the shape and colours are authored data.
+`Definitions` records + JSON and one `Evaluator` method (`CountPatterns` + `Orient`); public surface
+unchanged. The Harmonies cells gained `q`/`r` props — each hex is now its own def placed in slot
+order, so coords and the slot-based `hexAdj` stay in lock-step.
+
+**Harmonies now scores a sample Animal habitat** (`games/harmonies/game.json`): a green cell with a
+blue and a gray in two adjacent directions — a bent trio — matched in any rotation, 7 per occurrence
+(`pattern`). Height-specific habitats still wait on token stacking, which is authorable via existing
+host-stacking (not an engine gap) and omitted only to keep the gate's flat placement dead-end-free.
+
+**The spatial extension is complete through Harmonies.** Four engine additions, each a general
+vocabulary change with its own op-level test, took Harmonies from "not authorable" to five of its six
+landscape/animal scorings in pure data, every one cross-checked against an independent reference:
+- `$it` as a `Target` (the seed fix) → **Buildings**;
+- `components` (connected-component count) → **Fields**, **Islands**;
+- `diameter` (longest shortest path) → **River**;
+- `pattern` (rotation-invariant shape match) → **Animal habitats**.
+Only token-stacking height scoring (Trees/Mountains tiers) remains, and that needs no engine change.
+
+Op-level proof: `SpreadSelectorTests.PatternMatchesAHexShapeUpToRotation` (lone-cell dedup, rotation,
+oversize non-match). End-to-end: `GateTests.SpatialScoresMatchIndependentReferences` now cross-checks
+all five scorings across 48 seats, every rule firing. Validate hash `6338f6669734…`; fuzz clean;
+**full suite green, 0 warnings**; no existing test perturbed.

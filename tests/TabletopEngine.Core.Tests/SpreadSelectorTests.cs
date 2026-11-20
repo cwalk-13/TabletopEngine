@@ -279,4 +279,73 @@ public class SpreadSelectorTests
         Assert.Equal(1, ev.Eval(env, new DiameterExpr(Cells(Team(2)), "line"))); // lone {3}
         Assert.Equal(0, ev.Eval(env, new DiameterExpr(Cells(Team(9)), "line"))); // no members
     }
+
+    // A radius-1 hex patch (centre + 6 neighbours), each cell carrying axial `q`/`r` and a colour `c`.
+    // c1 sits at the centre (0,0); c2 at (0,1) — a NON-east direction; everything else is c9. So a
+    // template whose offset points east (1,0) can only reach the c2 by ROTATING.
+    private const string PatternGame = """
+    {
+      "game": { "id": "patterngame", "name": "Pattern", "version": "1.0.0", "schema": 1, "seats": ["a"], "kinds": ["cell"] },
+      "zones": [ { "id": "board", "layout": "list" } ],
+      "entities": {
+        "p00":  { "kind": "cell", "props": { "q": 0,  "r": 0,  "c": 1 } },
+        "p10":  { "kind": "cell", "props": { "q": 1,  "r": 0,  "c": 9 } },
+        "pN10": { "kind": "cell", "props": { "q": -1, "r": 0,  "c": 9 } },
+        "p01":  { "kind": "cell", "props": { "q": 0,  "r": 1,  "c": 2 } },
+        "p0N1": { "kind": "cell", "props": { "q": 0,  "r": -1, "c": 9 } },
+        "p1N1": { "kind": "cell", "props": { "q": 1,  "r": -1, "c": 9 } },
+        "pN11": { "kind": "cell", "props": { "q": -1, "r": 1,  "c": 9 } }
+      },
+      "setup": {
+        "components": [
+          { "def": "p00", "zone": "board" }, { "def": "p10", "zone": "board" }, { "def": "pN10", "zone": "board" },
+          { "def": "p01", "zone": "board" }, { "def": "p0N1", "zone": "board" }, { "def": "p1N1", "zone": "board" },
+          { "def": "pN11", "zone": "board" }
+        ],
+        "steps": []
+      },
+      "flow": { "start": "play", "phases": [ { "id": "play", "turns": { "first": "a" } } ] },
+      "scoring": { "lines": [] }
+    }
+    """;
+
+    private static (GameEngine Engine, GameState State) LoadPattern()
+    {
+        var def = DefinitionJson.ReadDefinition(
+            new Dictionary<string, string> { ["game.json"] = PatternGame }, out var report);
+        Assert.True(report.IsValid, string.Join("; ", report.Diagnostics.Select(d => d.Code + " " + d.Message)));
+        var load = GameEngine.Load(def);
+        Assert.True(load.Report.IsValid, string.Join("; ", load.Report.Diagnostics.Select(d => d.Code + " " + d.Message)));
+        return (load.Engine!, load.Engine!.NewGame(new GameSetup(1, NoOptions)));
+    }
+
+    private static Condition HasColour(int c) =>
+        new CompareCond(CompareOp.Eq, new PropExpr("c", new EntityRef("$it", null, null)), new ConstExpr(c));
+
+    /// <summary><c>pattern</c> counts distinct placements of a fixed hex shape, matched in any rotation.
+    /// A lone cell dedupes its 6 rotations to one placement per matching cell; a two-cell template whose
+    /// offset points the "wrong" way still finds its partner by rotating; a shape too big for the patch
+    /// matches nowhere. Geometry (the hex rotation group) is the engine's; the shape and colours are
+    /// authored data — the Harmonies Animal-habitat primitive (docs/engine-design/09, §9).</summary>
+    [Fact]
+    public void PatternMatchesAHexShapeUpToRotation()
+    {
+        var (engine, state) = LoadPattern();
+        var ev = new Evaluator(engine.Compiled, state);
+        var env = EvalEnv.ForPlayer(null);
+        var all = new Target(null, Empty with { Kind = ["cell"] });
+
+        PatternExpr Pattern(params PatternCell[] cells) => new(all, [.. cells], false);
+
+        // A single c2 cell: only (0,1); its 6 rotations collapse to one placement.
+        Assert.Equal(1, ev.Eval(env, Pattern(new PatternCell(0, 0, HasColour(2)))));
+        // A single c9 cell: the five neutral cells.
+        Assert.Equal(5, ev.Eval(env, Pattern(new PatternCell(0, 0, HasColour(9)))));
+        // Anchor c1 with a c2 at the east offset (1,0): the east neighbour is c9, so this matches ONLY
+        // by rotating the offset onto (0,1) where the c2 sits — proof that rotation is applied.
+        Assert.Equal(1, ev.Eval(env, Pattern(new PatternCell(0, 0, HasColour(1)), new PatternCell(1, 0, HasColour(2)))));
+        // A three-in-a-row c1-c2-c2 does not fit the radius-1 patch in any rotation.
+        Assert.Equal(0, ev.Eval(env, Pattern(
+            new PatternCell(0, 0, HasColour(1)), new PatternCell(1, 0, HasColour(2)), new PatternCell(2, 0, HasColour(2)))));
+    }
 }

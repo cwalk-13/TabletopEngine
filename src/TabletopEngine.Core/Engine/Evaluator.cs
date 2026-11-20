@@ -58,6 +58,7 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         GroupsExpr groups => CountGroups(env, groups),
         ComponentsExpr comp => Components(env, comp.Over, comp.Via).Count(c => c.Count >= comp.Min),
         DiameterExpr diam => MaxDiameter(env, diam),
+        PatternExpr pat => CountPatterns(env, pat),
         PropExpr prop => GetProp(ResolveEntity(env, prop.Of), prop.Prop)?.Number ?? 0,
         ValueExpr value => EvalNamedValue(env, value),
         ArithExpr ar => Arith(env, ar),
@@ -1003,6 +1004,100 @@ internal sealed class Evaluator(CompiledGame game, GameState state)
         }
 
         return diameterEdges + 1;
+    }
+
+    /// <summary>The number of distinct placements of the <paramref name="pattern"/>'s hex shape on the
+    /// board, matched in any of the 6 rotations (12 with reflection). Each <c>Over</c> cell is a
+    /// candidate anchor; a placement requires the board cell at every rotated offset to exist (by its
+    /// <c>q</c>/<c>r</c> props) and satisfy its condition. Placements covering the same cells are counted
+    /// once. Geometry (hex rotation) is engine-general; the shape and conditions are authored data.</summary>
+    private int CountPatterns(EvalEnv env, PatternExpr pattern)
+    {
+        var over = ResolveTarget(env, pattern.Over);
+        if (over.IsEmpty || pattern.Cells.IsEmpty)
+        {
+            return 0;
+        }
+
+        // Axial (q,r) -> cell, from the anchors' own props. A List searched linearly (board-sized),
+        // so the result is order-stable and HashSet/Dictionary-free, like the other spatial reductions.
+        var coords = new List<(int Q, int R, EntityId Id)>();
+        foreach (var id in over)
+        {
+            if (GetProp(id, "q") is { Number: { } q } && GetProp(id, "r") is { Number: { } r })
+            {
+                coords.Add((q, r, id));
+            }
+        }
+
+        EntityId? At(int q, int r)
+        {
+            foreach (var c in coords)
+            {
+                if (c.Q == q && c.R == r)
+                {
+                    return c.Id;
+                }
+            }
+
+            return null;
+        }
+
+        var orientations = pattern.Reflect ? 12 : 6;
+        var placements = new List<string>();
+        foreach (var anchor in coords)
+        {
+            for (var o = 0; o < orientations; o++)
+            {
+                var members = new List<EntityId>();
+                var matched = true;
+                foreach (var cell in pattern.Cells)
+                {
+                    var (dq, dr) = Orient(cell.Dq, cell.Dr, o);
+                    if (At(anchor.Q + dq, anchor.R + dr) is not { } target || !Holds(env with { It = target }, cell.Match))
+                    {
+                        matched = false;
+                        break;
+                    }
+
+                    members.Add(target);
+                }
+
+                if (!matched)
+                {
+                    continue;
+                }
+
+                members.Sort();
+                var key = string.Join(",", members);
+                if (!placements.Contains(key))
+                {
+                    placements.Add(key);
+                }
+            }
+        }
+
+        return placements.Count;
+    }
+
+    /// <summary>Rotates an axial offset by <paramref name="o"/> hex steps: 0..5 are 60° rotations,
+    /// 6..11 add a mirror. One 60° step is (q,r) → (−r, q+r); the mirror is (q,r) → (q, −q−r). Six
+    /// steps return to the start, so the 6 (or 12) orientations are exactly the hex symmetry group.</summary>
+    private static (int Dq, int Dr) Orient(int dq, int dr, int o)
+    {
+        var q = dq;
+        var r = dr;
+        if (o >= 6)
+        {
+            r = -q - r;
+        }
+
+        for (var i = 0; i < o % 6; i++)
+        {
+            (q, r) = (-r, q + r);
+        }
+
+        return (q, r);
     }
 
     private PropValue? GetProp(EntityId? entity, string propName)

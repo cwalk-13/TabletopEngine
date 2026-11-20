@@ -499,6 +499,26 @@ internal static class ExprJson
             return new DiameterExpr(ReferenceJson.ReadTarget(diameterNode, $"{path}/diameter", ctx), via);
         }
 
+        if (obj.TryGetPropertyValue("pattern", out var patternNode))
+        {
+            var over = ReferenceJson.ReadTarget(patternNode, $"{path}/pattern", ctx);
+            var reflect = GetOptionalBool(obj, "reflect", false, path, ctx);
+            var cellsNode = obj.TryGetPropertyValue("cells", out var cn) ? cn : null;
+            var cellsArray = AsArray(cellsNode, $"{path}/cells", ctx);
+            var cellsBuilder = ImmutableArray.CreateBuilder<PatternCell>(cellsArray.Count);
+            for (var ci = 0; ci < cellsArray.Count; ci++)
+            {
+                var cellPath = $"{path}/cells/{ci}";
+                var cellObj = AsObject(cellsArray[ci], cellPath, ctx);
+                var dq = GetOptionalInt(cellObj, "dq", 0, cellPath, ctx);
+                var dr = GetOptionalInt(cellObj, "dr", 0, cellPath, ctx);
+                var isNode = cellObj.TryGetPropertyValue("is", out var inode) ? inode : null;
+                cellsBuilder.Add(new PatternCell(dq, dr, ConditionJson.ReadCondition(isNode, $"{cellPath}/is", ctx)));
+            }
+
+            return new PatternExpr(over, cellsBuilder.ToImmutable(), reflect);
+        }
+
         if (obj.TryGetPropertyValue("prop", out var propNode))
         {
             var of = GetOptionalRef(obj, "of", path, ctx, ReferenceJson.ReadEntityRef) ?? new EntityRef("$it", null, null);
@@ -542,11 +562,32 @@ internal static class ExprJson
         GroupsExpr g => new JsonObject { ["groups"] = ReferenceJson.WriteTarget(g.Over), ["by"] = g.By, ["min"] = g.Min },
         ComponentsExpr c => new JsonObject { ["components"] = ReferenceJson.WriteTarget(c.Over), ["via"] = c.Via, ["min"] = c.Min },
         DiameterExpr d => new JsonObject { ["diameter"] = ReferenceJson.WriteTarget(d.Over), ["via"] = d.Via },
+        PatternExpr p => WritePattern(p),
         PropExpr p => new JsonObject { ["prop"] = p.Prop, ["of"] = ReferenceJson.WriteEntityRef(p.Of) },
         ValueExpr v => new JsonObject { ["value"] = v.Name, ["of"] = ReferenceJson.WriteEntityRef(v.Of) },
         ArithExpr a => new JsonObject { [ArithKeyFor(a.Op)] = WriteArray(a.Args, WriteExpr) },
         _ => throw new NotSupportedException($"Unknown Expr type '{expr.GetType()}'."),
     };
+
+    private static JsonObject WritePattern(PatternExpr p)
+    {
+        var obj = new JsonObject
+        {
+            ["pattern"] = ReferenceJson.WriteTarget(p.Over),
+            ["cells"] = WriteArray(p.Cells, c => new JsonObject
+            {
+                ["dq"] = c.Dq,
+                ["dr"] = c.Dr,
+                ["is"] = ConditionJson.WriteCondition(c.Match),
+            }),
+        };
+        if (p.Reflect)
+        {
+            obj["reflect"] = true;
+        }
+
+        return obj;
+    }
 
     private static string ArithKeyFor(ArithOp op)
     {

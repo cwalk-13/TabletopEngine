@@ -100,6 +100,25 @@
           { "mul": [ 4, { "min": [ 1, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 5 ] } ] } ] } ] },
           { "mul": [ 4, { "max": [ 0, { "sub": [ { "diameter": { "kind": "cell", "zone": "board:$you", "counter": { "terrain": { "eq": 1 } } }, "via": "hexAdj" }, 6 ] } ] } ] }
         ] }
+      },
+
+      // ANIMAL HABITAT (rulebook p.5–6): an Animal card scores once per completed Habitat — a fixed
+      // arrangement of specific tokens, matched in ANY of the 6 hex rotations. `pattern` is that
+      // match: cells carry axial q/r, and the engine rotates the template's offsets over the hex
+      // symmetry group (geometry it may know; the shape and colours are data). This sample habitat is
+      // a green (terrain 4) cell with a blue (1) and a gray (2) in two adjacent directions — a bent
+      // trio — worth 7 per occurrence. (Token stacking/heights are still omitted, so height-specific
+      // habitats are out; the rotation matching is the point.)
+      {
+        "id": "animal",
+        "value": { "mul": [ 7, {
+          "pattern": { "kind": "cell", "zone": "board:$you" },
+          "cells": [
+            { "dq": 0, "dr": 0, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 4 ] } },
+            { "dq": 1, "dr": 0, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 1 ] } },
+            { "dq": 0, "dr": 1, "is": { "eq": [ { "counter": "terrain", "of": "$it" }, 2 ] } }
+          ]
+        } ] }
       }
     ],
     "winner": "highest",
