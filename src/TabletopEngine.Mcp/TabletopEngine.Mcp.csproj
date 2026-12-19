@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same reference shape as TabletopEngine.Cli: Testing pulls in Core + Definitions
+         transitively. The engine is consumed by project reference, never as a package. -->
+    <ProjectReference Include="..\TabletopEngine.Testing\TabletopEngine.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The only NuGet dependency: the official MCP C# SDK (stdio server + hosting). -->
+    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+  </ItemGroup>
+
+</Project>

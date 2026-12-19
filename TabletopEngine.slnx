@@ -3,6 +3,7 @@
     <Project Path="src/TabletopEngine.Cli/TabletopEngine.Cli.csproj" />
     <Project Path="src/TabletopEngine.Core/TabletopEngine.Core.csproj" />
     <Project Path="src/TabletopEngine.Definitions/TabletopEngine.Definitions.csproj" />
+    <Project Path="src/TabletopEngine.Mcp/TabletopEngine.Mcp.csproj" />
     <Project Path="src/TabletopEngine.Testing/TabletopEngine.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -11,6 +12,7 @@
     <Project Path="tests/Harmonies.Tests/Harmonies.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Core.Tests/TabletopEngine.Core.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Definitions.Tests/TabletopEngine.Definitions.Tests.csproj" />
+    <Project Path="tests/TabletopEngine.Mcp.Tests/TabletopEngine.Mcp.Tests.csproj" />
     <Project Path="tests/TabletopEngine.Testing.Tests/TabletopEngine.Testing.Tests.csproj" />
   </Folder>
 </Solution>
