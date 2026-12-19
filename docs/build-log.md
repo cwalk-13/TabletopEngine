@@ -1421,3 +1421,151 @@ Op-level proof: `SpreadSelectorTests.PatternMatchesAHexShapeUpToRotation` (lone-
 oversize non-match). End-to-end: `GateTests.SpatialScoresMatchIndependentReferences` now cross-checks
 all five scorings across 48 seats, every rule firing. Validate hash `6338f6669734…`; fuzz clean;
 **full suite green, 0 warnings**; no existing test perturbed.
+
+## Engine reference — doc 00 overview/index (Agent G, docs only) — 2026-11-20, branch `docs/engine-reference`
+
+**Docs only — no `src/` touched, nothing built or run.** Wrote `docs/engine-reference/00-overview.md`,
+the orientation + index for the 5-part engine reference. It defines the set's contract that docs 01–04
+follow: the `NN-name.md` naming (`00-overview`, `01-types`, `02-play`, `03-authoring`, `04-testing`),
+the heading style, the `## Known gaps / caveats` + `## Source files` footer convention, and the
+surface-at-a-glance table routing every public entry point to its doc. Content: what the engine is;
+the six reliable properties (four locked decisions + views + action-log); the real project/assembly
+layout; the surface map; a glossary of the load-bearing terms; a status section; and a reading guide.
+
+### Verified against source (built reality, not the design archive)
+
+- `GameEngine` (`src/TabletopEngine.Core/Engine/GameEngine.cs`, ns `TabletopEngine.Core`): `Validate`/
+  `Load` static; `NewGame`/`LegalActions`/`CheckLegal`/`Apply`/`View`/`ViewEvents`/`Inspect`/`Describe`/
+  `Replay`; props `Definition`/`DefinitionHash`/`Limits`.
+- `GameJson` (Core) = state + record I/O **only** (`WriteState`/`ReadState`/`CanonicalBytes`/`Hash`/
+  `WriteRecord`/`ReadRecord`).
+- `DefinitionJson` (`src/TabletopEngine.Definitions/DefinitionJson.cs`) = the definition facade
+  (`ReadDefinitionFolder`/`ReadDefinition`/`WriteDefinition`/`WriteDefinitionFiles`/`HashDefinition`/
+  `ExportSchema`/`Validate`/`ValidateFiles`).
+- Testing surface (`src/TabletopEngine.Testing/*.cs`): `IAgent`/`RandomAgent`, `Simulator.Play`/`Fuzz`/
+  `RandomAgents`, `Replayer.Replay`, `InvariantChecker.Check`, `ScenarioRunner.Run`, `BalanceLab.Run`,
+  `BalanceReport.Summarize`/`ToJson`/`ToText`.
+- CLI (`src/TabletopEngine.Cli/Program.cs`): `validate | simulate | balance | replay | play`; exit 0/1/2.
+- Project/namespace layout from `TabletopEngine.slnx` + the `src/` tree; games list from `games/`.
+
+### Deviations the doc flags (source wins)
+
+- Definition JSON + `ExportSchema` live on **`DefinitionJson`** (Definitions), **not** `GameJson` —
+  design 01/02 put them on `GameJson`.
+- CLI has a 5th command, `balance` (slice 15), beyond the design's four.
+- "Frozen at slice 9" holds as discipline but coexists with the 5 gated post-freeze Core vocabulary
+  changes in `docs/vocabulary-changes.md` (action layer; `$it`/`$this` as `Target`; `components`/
+  `diameter`/`pattern`) — none changed the public surface. STATUS reflects this.
+- Deferred items captured with doc pointers: `checks.expect` parses but is never evaluated; validator
+  Scope/Deck-math/Likely-typo checks unimplemented; semantic `FieldType` resolution of a bare `$var`;
+  slice-16 non-random agents; spatial height-stacking + Layer-2 `wouldHold`.
+
+### Read first (per brief)
+
+`docs/build-log.md` (full), `engine-design/01-design.md`, `02-types.md`, `engine-build-brief.md`,
+`engine-domain-model.md`, `TabletopEngine.slnx` + the `src/` tree. Docs 01–04 remain to be written
+against this structure.
+
+## Engine reference — doc 03 authoring (Agent H, docs only) — 2026-11-20, branch `docs/engine-reference`
+
+**Docs only — no `src/` touched, nothing built or run.** Wrote `docs/engine-reference/03-authoring.md`
+(the largest doc in the set, ~1,120 lines): the complete reference for the **game-definition format**
+— the file set, core concepts as data, the 25-op vocabulary, the argument grammar
+(references/selectors/expressions/conditions), abilities, the cost pipeline, events, flow/setup/scoring,
+checks, validation, and schema export — ending with Nim annotated in full and a pointer to
+`everdell-duo` / `harmonies`. Built against doc 00's contract (opening + Prerequisites + TOC, the
+`## Known gaps / caveats` + `## Source files` footers, relative cross-refs, tables for enumerations,
+fenced JSON from real fixtures).
+
+### Verified against source (built reality, not the design archive)
+
+- **Op reference built from `OpCatalog.cs`** — 25 ops (9 control / 4 choice / 12 change), their record
+  shapes (`Effects.cs`), catalogued reference/bind fields, and per-op `Emits`.
+- **JSON actually accepted** from the hand-written parser (`Json/{EffectJson,VocabularyJson,AbilityJson,
+  DefinitionSectionsJson,DefinitionReader,JsonReading}`): every op/selector/expr/condition/ref head key,
+  the one-file/array/map merge classes, JSONC (comments + trailing commas), the `$error` placeholders,
+  and `CheckUnknownKeys` coverage.
+- **What `Validate` checks** from `DefinitionValidator.cs` (Identity/Numbers/CounterGroups/Flow/
+  Procedures/Archetypes/EffectReferences/Metrics) vs the design checks NOT implemented (Scope, deck-math
+  `expect` eval, likely-typo warnings, `invoke` ability names, most in-effect refs). Diagnostic path
+  format shown.
+- **Engine-event payloads** grepped from `Machine.cs` (the 16-event table with fields).
+- Facade/schema from `DefinitionJson.cs` + `SchemaExporter.cs`; archetype merge from `ArchetypeMerge`.
+- Worked examples copied verbatim from `games/{nim,collect,grant,everdell-duo,harmonies}`.
+
+### As-built gaps the doc flags (source wins over design archive)
+
+- **`checks.expect` parses and round-trips but is never evaluated** (not in `Validate`/`Load`/engine) —
+  use an `invariant` + fuzz conservation instead.
+- **`rules[]` is a bare trigger with NO `type` field** (doc 05 wrote `"type":"trigger"`, which the
+  parser rejects as `structure.unknownProperty`).
+- **A stray `.json` in the game folder breaks `validate`** (loader parses every file recursively).
+- **`$it` resolves as a `Target` (post-freeze fix); `$this` does NOT** — a `giveUp{from:"$this"}` price
+  resolves empty (silently free), a known latent Everdell bug left unfixed to preserve the golden master.
+- **A bare `$var` in a payload `where` / `call`/`emit` arg is kept as Text and matched literally** — some
+  `player:$you` triggers rarely fire; balance collectors retype out-of-core.
+- **`turnSkipped` is emitted but not in the validator's recognized-event list** — a trigger on it fails
+  validation (`references.undeclaredTriggerEvent`).
+- **`ZoneReset.Host` is inert** — only `Counters` is honored, and a `move` clears the host link anyway.
+- **`ExportSchema()` is section/op-name-level only** — does not model op field shapes or the
+  selector/expr/condition unions; tool-builders should rely on `OpCatalog`.
+
+### Notes
+
+- Markdown verified: 35 balanced code-fence pairs, all 31 internal anchors resolve to real headings.
+- Out of scope (pointer only): running the loop (doc 02), testing/balance (doc 04), type catalogue
+  (doc 01). Docs 01, 02, 04 remain to be written.
+
+## Engine reference — doc 02 playing a game (docs only) — 2026-11-21, branch `docs/engine-reference`
+
+**Docs only — no `src/` touched, nothing built or run.** Wrote `docs/engine-reference/02-play.md` (611
+lines): the runtime-interaction manual — the complete loop a client (play UI, or an MCP
+agent-as-player) follows to drive a game, `NewGame` → read `Decision` → `LegalActions` → `Apply` →
+repeat until `Result`. Built to doc 00's contract (opening + Prerequisites + TOC, the
+`## Known gaps / caveats` + `## Source files` footers, relative cross-refs, enumeration tables, fenced
+transcripts from real fixtures/tests). Ten sections: the loop (pseudocode + a Nim transcript);
+starting a game; Turn/Choice decisions; the `GameAction` shape; the one-pick model; choices in detail;
+views; Inspect/Describe; replay/save; events.
+
+### Verified against source (built reality, not the design archive)
+
+- **The public play surface** from `GameEngine.cs` — `NewGame`/`LegalActions`/`CheckLegal`/`Apply`/
+  `View`/`ViewEvents`/`Inspect`/`Describe`/`Replay`, plus `GameJson` state+record I/O.
+- **The apply/run loop** from `Machine.cs` — `Apply` (a rejected or faulted action returns the input
+  state reference-equal with empty events; `choose` vs turn-action dispatch; `HiddenArgs`), `Run`,
+  `NewGame` (setup → first decision; `EngineFaultException` on a setup fault vs `Apply` returning
+  `Faulted`).
+- **Legality** from `Legal.cs` — per-param candidate binding (two targets = two legal actions), the
+  reserved pick keys, `InterruptAllowed`, `Options`.
+- **The choice pick-loop** from `Choices.cs` — multi-pick + `done`, folded `may` + `skip`, yes/no,
+  forced auto-picks.
+- **Views** from `ViewBuilder.cs` — zone/entity/counter visibility, `SeenBy` / `ViewEvents` redaction,
+  `Inspect`, `Describe`.
+- **A Choice decision carries the choice op's node id** (`Machine.cs` `Ask` sites; a Turn decision's
+  node is null).
+- **17 engine events** — grep of every `Emit("…")` literal in `Machine.cs`, including `abilityInvoked`.
+  (Doc 03's own content references all 17; only that entry's prose said "16".)
+- Real action sequences lifted from `tests/…/NimEngineTests.cs` / `ChoiceScenarioTests.cs` and the
+  Everdell `golden.record.json` (the `g:e82` give-up pick; ~170 actions, 95 of them `choose`).
+
+### As-built facts the doc flags (source wins over design archive)
+
+- **A turn is several `Apply` calls, not one** (the one-pick model) — a client must drive off
+  `state.Decision` / `state.Result`, never off the definition's structure.
+- **Forced picks are auto-taken inside the same `Apply`, emit `choiceForced`, and are not logged** — a
+  client does not get a decision for every choice op the definition contains.
+- **`Decision.Player` ≠ `Flow.Active`** when an effect asks another seat; always drive off
+  `Decision.Player`.
+- **Hard MCP rule:** serve `PlayerView`, never `GameState`; `LegalActions` only for `Decision.Player`.
+  A hidden entity carries no id in the view; Stack / Triggers / Rng are structurally absent from it.
+- **`NewGame` throws `EngineFaultException`** (the one runtime throw on game grounds), versus `Apply`'s
+  returned `Faulted` status.
+
+### Notes
+
+- Markdown verified: 16 balanced code-fence pairs; all 12 TOC anchors resolve to real headings.
+- Cross-refs: doc 02's `01-types.md` links were repointed to `01-api.md` by the doc-01 landing pass
+  (doc 01 shipped as `01-api.md`, not the name doc 00 first planned); no stray `01-types` remains.
+- The full 5-doc engine reference now exists on disk (`00`/`01-api`/`02`/`03`/`04`); this append
+  completes the doc-02 handoff. The doc-03 entry above still reads "doc 02 remains to be written" —
+  stale now, left intact per the append-only rule.
