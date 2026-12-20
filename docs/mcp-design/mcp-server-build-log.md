@@ -378,3 +378,115 @@ dotnet test  TabletopEngine.slnx -c Debug      # 270 passed, 0 failed
 dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
 dotnet test  TabletopEngine.slnx -c Release    # 270 passed, 0 failed
 ```
+
+---
+
+## M3 — validate & test group + V1 acceptance (Job B V1 done)
+
+- **Slice:** M3 — Group 5 (validate/fuzz/scenario/balance/replay) and the §8 whole-server acceptance
+  test. This closes **Job B V1**: discover → read → mutate → **validate → fuzz/scenario/balance** is
+  now a complete loop through the tools alone (01-authoring-server.md §4 Group 5, §5, §6, §8; the CLI
+  is the reference wiring, engine-reference/04-testing.md §7). Job A (play tools) remains the named,
+  deferred seam.
+- **Branch:** `mcp/job-b` (continues from M2).
+- **Status:** 🟢 green. Clean build (warnings-as-errors) and full suite pass in **both Debug and
+  Release**: **277 tests, 0 warnings** — 28 in `TabletopEngine.Mcp.Tests` (+7 over M2), the engine/game
+  tests unchanged (engine frozen; only the Mcp project and its tests changed).
+
+### Public surface added
+
+- **Tools (5), in `TestTools.cs`, registered in `Program.cs` via `TestTools.CreateAll()`:**
+  - `validate(workspaceId)` → `{ isValid, diagnostics[] }` (the full report = any parse diagnostics then
+    `DefinitionJson.Validate`). Read-only.
+  - `fuzz(workspaceId, games?=200, seed?=1, jobs?=0, roundTrip?=0)` → the `FuzzReport` as JSON:
+    `{ games, failures, failureReasons[], failureRecords[] (each a replayable GameRecord via
+    GameJson.WriteRecord), meanGameMs, maxStepsInOneAction, maxTriggersInOneAction, nodesNeverReached[] }`.
+    Built via `GameEngine.Load` (validates first; invalid ⇒ not run, see gating below).
+  - `balance(workspaceId, games?=200, seed?=1, jobs?=0, only?)` → `BalanceReport.ToJson()` embedded
+    verbatim (`BalanceLab.Run` → `BalanceReport.Summarize`): the timing-free, deterministic machine
+    product. Same Load gating.
+  - `replay(workspaceId, record)` → `{ divergedAt, finalHash, actions, definitionHashMatches }`
+    (`GameJson.ReadRecord` → `Replayer.Replay`). `record` is a GameRecord JSON (as fuzz returns).
+  - `scenario(workspaceId, scenario)` → `{ id, passed, failures[] }` (`ScenarioRunner.Run`). See the
+    starting-state decision below.
+
+### Key decisions & deviations
+
+- **RESOLVED — scenario starting-state ergonomics (spec Open question).** `ScenarioRunner` needs a full
+  `GameState`, which an agent cannot hand-author as JSON (and the engine's state readers are internal).
+  **Chosen: the simplest workable form — `NewGame` from the workspace + a scripted action list.** The
+  `scenario` arg is `{ id?, seed? (the NewGame seed, default 1), actions?: [{ actor, type, args? }],
+  expectInvariants? (default true) }`. `Start = engine.NewGame(new GameSetup(seed, {}))`; `Expect` =
+  the definition's own `checks.invariants` when `expectInvariants` (reusing the authored invariants as
+  the per-card expectation, exactly as the worked pig scenario does), else none. **Why:** it uses only
+  public types (`GameAction`, and `NamedCondition` taken from the definition itself), needs no state-JSON
+  authoring and no condition parser, and covers the per-card pattern (script a position, assert the
+  authored invariants hold). **Deferred:** a fully-authored `GameState` start (a scenario-builder or a
+  public `ReadState` path) and caller-supplied `Expect` conditions — a later helper, noted in spec §Open.
+- **Call shape — synchronous (spec §4 Group 5).** fuzz/balance are blocking calls with a **quick-draft
+  default of `games: 200`**; the tool descriptions state that thousands take minutes on a big game
+  (Everdell ~0.3–0.5 s/game). Async/streaming remains the noted build-time option, not built for V1.
+- **Two-tier honesty wired into the gate (spec §6).** fuzz/balance build via `GameEngine.Load`, which
+  validates first; if invalid the engine is null and the tool returns a domain-error result
+  `code: "load.invalid"` carrying the load report in `detail` **instead of running** — an agent cannot
+  fuzz a structurally-broken draft. The `validate` and `fuzz` descriptions state plainly that
+  `isValid:true` means *structurally sound*, not correct, and that fuzz is the real correctness net.
+- **Serialization follows M0–M2.** New DTOs (`FuzzResult`, `ReplayResultDto`, `ScenarioResultDto`) are
+  Mcp-project records via `McpJson`; `BalanceReport.ToJson()` and each failing `GameRecord`
+  (`GameJson.WriteRecord`) are embedded verbatim as parsed nodes, so the engine's canonical, replayable
+  forms survive (a `failureRecords[i]` feeds straight back into `replay`).
+
+### V1 acceptance result (§8)
+
+`AcceptanceStdioTests.Job_B_V1_closes_the_author_loop_on_everdell` drives the real tools over stdio with
+**no hand-editing of files**, and passes:
+
+1. **open** `games/everdell-duo` — parses without errors; the section map includes game/entities/
+   actions/flow/scoring/archetypes.
+2. **read + write** `entities/bank` identically — re-validated, `newOrChanged` names the path.
+3. **author a NEW card** `entities/mcpCrane` — a Crane-style discount (reduce any construction cost by
+   3) that **avoids the `$this` give-up footgun**: the self-discard give-up is a **selector**
+   (`{ zone: "city:$you", where: { mcpTag: "mcpCrane" } }`), not `{ from: "$this" }` (which resolves
+   empty — §4.1). It **validates clean**.
+4. **fuzz catches what validate cannot (the §6 net in action).** Everdell's setup builds the deck from
+   every `kind:card` entity, so the new card makes 81 cards and trips the authored `cardsConserved`
+   (count == 80) invariant — `fuzz` returns failures (each a replayable record) naming `cardsConserved`,
+   though `validate` was clean. The test then fixes the loop (updates the invariant to 81 via
+   `write_element checks/invariants/0`), after which **fuzz is clean (0 failures)** and **balance**
+   returns the canonical report with a **clean integrity** section.
+5. **save** a clean file map to a temp dir and report its hash; the reopened map **re-validates clean**.
+
+Per-tool contracts are pinned in `TestToolsStdioTests` (6 tests): validate clean→catches a broken
+`call`; fuzz clean on nim with instrumentation; **fuzz refuses an invalid definition** with
+`load.invalid` + the report in `detail`; balance clean integrity on nim; scenario pass (clean script) /
+fail (illegal scripted action); and **replay reproduces a planted fuzz-failure record with
+`divergedAt: null`** (a faithful, deterministic repro).
+
+### Known gaps / follow-ups
+
+- **⚠ Carried-forward engine limitation bites save-round-trip on archetype games.** The M1-reported
+  non-idempotency (the frozen engine's `WriteDefinition → ReadDefinition` re-appends archetype-inherited
+  abilities) means a **save→reopen moves the hash** for everdell-duo. The acceptance test therefore
+  *reports* the saved hash and asserts the reopened map re-validates, but does **not** assert
+  save/reopen hash equality (it would fail for exactly this reason). An **identity** mutation still
+  fuzzes clean (verified while building this slice); the hash drift is the open issue for the engine
+  owner, unchanged by M3.
+- **Async for large fuzz/balance runs** (01-authoring-server.md "Open / to decide") is still not built —
+  a 10k-game Everdell run blocks for minutes. The single global `WorkspaceStore.Gate` serializes all
+  tool calls, so a long fuzz holds the lock; per-workspace locking + a streaming/handle form is the
+  follow-up.
+- **scenario** supplies the start via `NewGame` + script only (above); a fully-authored starting state
+  and caller-supplied expectations are the deferred ergonomics.
+- **Job A (play tools: `view_state` / `list_moves` / `play_move`)** remains the named, deferred seam —
+  out of scope for Job B V1.
+
+### Exact build / test commands (all green, Debug **and** Release)
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"   # dotnet 10 is installed but not on PATH here
+
+dotnet build TabletopEngine.slnx -c Debug      # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Debug      # 277 passed, 0 failed
+dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Release    # 277 passed, 0 failed
+```
