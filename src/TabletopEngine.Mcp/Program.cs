@@ -18,6 +18,11 @@ using TabletopEngine.Mcp;
 
 var tools = new McpServerPrimitiveCollection<McpServerTool>(StringComparer.Ordinal);
 tools.Add(VocabularyTool.Create());
+foreach (var tool in DiscoveryTools.CreateAll())
+{
+    tools.Add(tool);
+}
+
 foreach (var tool in WorkspaceTools.CreateAll())
 {
     tools.Add(tool);
@@ -33,7 +38,10 @@ var options = new McpServerOptions
     },
     ServerInstructions =
         "Job B design-collaborator surface over the frozen TabletopEngine: it builds and tunes a "
-        + "game definition; it does not play. Discovery: describe_vocabulary (the op catalogue). "
+        + "game definition; it does not play. Discovery: describe_vocabulary (the op catalogue — the "
+        + "authoritative op reference), get_schema (a shallow editor-hint JSON Schema), describe_events "
+        + "(the 16 fixed engine events), describe_diagnostics (every diagnostic code + the known "
+        + "behaviours validate does NOT catch — read it to interpret a report). "
         + "Workspaces: open_workspace / create_workspace / save_workspace / close_workspace / "
         + "list_workspaces. Read: list_elements / read_element / read_definition. Mutate (by element "
         + "path): write_element / delete_element / write_section — each re-validates and returns the "

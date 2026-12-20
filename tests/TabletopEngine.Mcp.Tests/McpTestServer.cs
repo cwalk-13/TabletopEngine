@@ -57,6 +57,24 @@ internal static class McpTestServer
         throw new DirectoryNotFoundException($"Could not find games/{name} above {AppContext.BaseDirectory}.");
     }
 
+    /// <summary>Absolute path to the engine's definitions source directory
+    /// (src/TabletopEngine.Definitions), found by walking up from the test output to the repo root —
+    /// so a test can cross-check a tool's reported data against the real source.</summary>
+    public static string DefinitionsSourceDir()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "TabletopEngine.Definitions");
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new DirectoryNotFoundException(
+            $"Could not find src/TabletopEngine.Definitions above {AppContext.BaseDirectory}.");
+    }
+
     /// <summary>The built server executable; the test references the Mcp project, so `dotnet test`
     /// builds it into its own bin (with a runtimeconfig alongside, which a copied reference would
     /// lack). Walk up to the repo and resolve it in the matching config.</summary>

@@ -58,7 +58,11 @@ internal static class WorkspaceTools
             "Create or replace the element at 'path' with 'json'. Re-validates and returns "
             + "{ hash, diagnostics (the full current report), newOrChanged }. The returned diagnostics are "
             + "'structurally valid', not 'correct' — most in-effect references are not statically checked; "
-            + "fuzz is the real correctness net.", readOnly: false);
+            + "fuzz is the real correctness net. Watch the latent footguns validate will NOT flag (see "
+            + "describe_diagnostics): write deck-math as a checks.invariant, not an inert checks.expect; "
+            + "a bare $var in a payload 'where' or a call/emit arg is matched literally (prefer a seat id "
+            + "or an object form); and $this as a giveUp 'from' target resolves to the empty set — author "
+            + "a carrier give-up via a selector, not \"$this\".", readOnly: false);
 
         yield return Tool((Func<string, string, CallToolResult>)DeleteElement, "delete_element", "Delete an element",
             "Remove the element at 'path'. Re-validates and returns { hash, diagnostics } — a now-dangling "
