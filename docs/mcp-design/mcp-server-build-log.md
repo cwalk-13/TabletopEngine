@@ -130,3 +130,147 @@ dotnet test  TabletopEngine.slnx -c Debug      # 253 passed, 0 failed
 dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
 dotnet test  TabletopEngine.slnx -c Release    # 253 passed, 0 failed
 ```
+
+---
+
+## M1 — workspace session layer + element-path edit engine
+
+- **Slice:** M1 — the load-bearing, highest-risk slice: in-memory authoring **workspaces** and the
+  **element-path edit engine**. Group 1 lifecycle, Group 3 read, Group 4 mutate
+  (01-authoring-server.md §3, §4). No standalone validate/fuzz/balance tool yet (later slices); every
+  mutation already re-validates and returns the report.
+- **Branch:** `mcp/job-b` (continues from M0 `e85faef`).
+- **Status:** 🟢 green, with **one reported engine limitation** (archetype round-trip — see decisions).
+  Clean build (warnings-as-errors) and full suite pass in **both Debug and Release**: **264 tests, 0
+  warnings** — 15 in `TabletopEngine.Mcp.Tests` (+11 over M0), the 249 engine/game tests unchanged
+  (engine frozen; only the Mcp project and its tests changed).
+
+### Public surface added
+
+- **Tools (11), registered in `Program.cs` via `WorkspaceTools.CreateAll()`:**
+  - *Lifecycle (Group 1):* `open_workspace(path)` → `{ workspaceId, hash, parse[], sections[] }`;
+    `create_workspace(game)` → `{ workspaceId, hash }`; `save_workspace(workspaceId, path?)` →
+    `{ path, files[], hash }`; `close_workspace(workspaceId)` → `{ ok }`; `list_workspaces()` →
+    `{ workspaces: [{ id, origin, hash, dirty }] }`.
+  - *Read (Group 3):* `list_elements(workspaceId, section?)` → `{ sections: [{ section, paths[] }] }`;
+    `read_element(workspaceId, path)` → the element's JSON; `read_definition(workspaceId)` → the whole
+    canonical bundle.
+  - *Mutate (Group 4):* `write_element(workspaceId, path, json)` → `{ hash, diagnostics, newOrChanged }`;
+    `delete_element(workspaceId, path)` → `{ hash, diagnostics }`;
+    `write_section(workspaceId, section, json)` → `{ hash, diagnostics }`. `diagnostics` is the full
+    current report (parse then semantic) projected with the M0 DTO convention.
+- **`Workspace` + `WorkspaceStore`** (`Workspace.cs`) — a workspace holds the live `GameDefinition`, its
+  `Origin` path, the current `Hash`, last parse/validate reports, and a `Dirty` flag. The store is a
+  process-wide registry behind one **reentrant** gate (ample for the single-user stdio server; revisit
+  for long fuzz/balance runs).
+- **`DefinitionBundle`** (`DefinitionBundle.cs`) — the edit engine proper: `ToBundle`/`FromBundle`
+  (def ⇄ canonical bundle) and a path navigator (`Resolve`/`SetAt`/`DeleteAt`) over the bundle node
+  tree, plus the section taxonomy mirroring `DefinitionReader`.
+- **DTOs** (`WorkspaceDtos.cs`) — the result payloads and the `ValidationReport` → DTO projection.
+- **Tests** (`WorkspaceToolsStdioTests.cs` + shared `McpTestServer.cs`) — 11 M1 tests over stdio.
+
+### Key decisions & deviations
+
+- **THE FORK — edit through the canonical JSON bundle, not the records directly** (01-authoring-server.md
+  §3). Two options: **(A)** edit the immutable `GameDefinition` records directly, or **(B)** serialize
+  to the canonical bundle (`DefinitionJson.WriteDefinition`), navigate/edit the JSON node tree, and read
+  back (`DefinitionJson.ReadDefinition`). **Chose B**, for two reasons A cannot match from outside the
+  engine assembly:
+  1. **Edit path == validator path.** The bundle node tree *is* the validator's diagnostic-path scheme
+     (DefinitionValidator `EffectWalk` + section walks, DefinitionReader): map sections by key, array
+     sections by index, effect trees by op path (`.../effect/steps/1`, `.../then`,
+     `.../options/0/effect`). One navigator drives list/read/write/delete, and a diagnostic lands at the
+     exact path the agent edited (proven below).
+  2. **Byte-exact where the engine round-trips.** B reuses the engine's own writer + parser, so a
+     read-then-write of identical JSON reproduces the definition byte-for-byte — *wherever the engine's
+     `WriteDefinition → ReadDefinition` is itself idempotent*. A would need per-element (de)serializers
+     for the effect/selector/expr/condition unions; those readers exist but on **`internal`** classes
+     (`EffectJson`, `DefinitionSectionsJson`, …), unreachable from the Mcp assembly — so A is **not
+     buildable here** without an engine change.
+
+- **⚠ REPORTED ENGINE LIMITATION — archetype round-trip is not idempotent.** The spec's headline proof
+  ("open everdell-duo; write every element back identical; not one byte may drift") **cannot pass on
+  everdell-duo**, because the *engine's own* `WriteDefinition → ReadDefinition` is not idempotent for a
+  game whose entities `extends` an archetype carrying abilities:
+  - `DefinitionSectionsJson.MergeChain` (~line 692) returns the merged entity **retaining `Extends`**,
+    and `Combine` (~line 701) **concatenates** abilities (`into.Abilities.AddRange(from.Abilities)`).
+  - `DefinitionWriter` emits **both** the merged entity (still carrying `extends`) **and** the
+    `archetypes` section, so re-reading **re-applies the merge and re-appends** the inherited abilities.
+    Measured: everdell `event1` abilities grow **2 → 3 → 4** on each successive read-back; the hash
+    changes every pass.
+  - The edit engine re-reads the whole bundle on every mutation (to get a normalized `GameDefinition`
+    for hash + validation), so **any** mutation to an archetype game — even an identity write to the
+    trivial `game` section — moves the hash and, over repeated edits, duplicates inherited abilities.
+    This affects **only** games using archetypes-with-abilities; **everdell-duo is the only one in the
+    repo** (the other seven games are archetype-free and round-trip byte-exact).
+  - **This is an engine round-trip property, not an edit-engine bug, and the fix lives in the frozen
+    engine** (emit unmerged entities, or skip re-merge for already-resolved entities, or make
+    `MergeChain` idempotent and drop `extends` from the merged form). Per the hard rule (engine frozen →
+    STOP and report), **left to the engine owner to decide.** Option A would avoid the re-read doubling
+    for untouched entities but is not buildable at this layer (internal readers), so it is not a
+    workaround.
+  - **Pinned by a test** (`An_archetype_game_round_trip_is_blocked_by_an_engine_remerge`) so it stays
+    visible; the round-trip identity proof runs on the archetype-free games where byte-exactness holds.
+
+- **Diagnostics follow the M0 two-tier convention.** Domain errors are `IsError` *results* with a stable
+  dotted `code` — `workspace.unknown`, `path.notFound` / `path.invalid`, `section.unknown`,
+  `badArgument`, `edit.readBackFailed` (an edit that cannot be read back), and the IO/open/save family
+  (`workspace.openFailed` / `workspace.saveFailed` / `workspace.noPath`); protocol/caller bugs are left
+  to the SDK. Each mutation returns the **full current report** = parse diagnostics then semantic
+  (`DefinitionJson.Validate`), matching `ValidateFiles`' ordering.
+
+- **`create_workspace` reads a one-key bundle** `{ "game": <arg> }`; the engine fills the other sections
+  from defaults (DefinitionReader seeds empty arrays/maps, defaults one-file sections from null). Created
+  workspaces start `dirty = true` with no origin.
+
+- **"Structurally valid" ≠ "correct".** The validator statically checks only *some* references
+  (`references.unknownProcedure` / `unknownEvent` in effect trees; `unknownCounter` in counter groups and
+  metric expressions; trigger/metric events). In-effect **counter** references (e.g. `gain.counter`) are
+  **not** statically checked — fuzz (a later slice) is the real correctness net. The mutate tools say so
+  in their descriptions.
+
+### Proof (01-authoring-server.md §8)
+
+`WorkspaceToolsStdioTests.cs` drives the **built server over stdio** (reusing the M0 harness,
+`McpTestServer.cs`):
+
+1. **Round-trip identity** — a `[Theory]` over the archetype-free games **grant, crazy-eights, nim**:
+   open, `list_elements`, then for **every** element `read_element` → `write_element` the identical
+   JSON; the hash equals the opened hash at **every** step. Not one byte drifts.
+2. **Archetype limitation pinned** — opening everdell-duo and writing even `game` back unchanged *moves*
+   the hash (the engine re-merge above), asserted with the cause documented in the test.
+3. **Edit correctness** — change `counters/0.start` on grant: the read-back shows the change, the hash
+   moves, the report stays valid, `newOrChanged` names the path.
+4. **Delete surfaces a dangling reference** — add a procedure + a `call` to it (valid), then
+   `delete_element` the procedure: the report turns invalid with `references.unknownProcedure` at the
+   call's path.
+5. **Path fidelity** — write a `call` to a missing procedure at `actions/0/effect/steps/1`: the
+   diagnostic reports `references.unknownProcedure` at **exactly** `actions/0/effect/steps/1`, and the
+   edit is read back there. Edit path == diagnostic path.
+6. **`write_section`** replaces a whole section (counters → two counters; the added one is listed and
+   readable).
+7. **Lifecycle** — `create_workspace` → `list_workspaces` (dirty, no origin) → `close_workspace` → gone.
+8. **`save_workspace` round-trips to disk** — save grant to a temp dir, reopen, same hash.
+9. **Domain errors** — an unknown workspace and a bad path are `IsError` results with stable codes.
+
+### Known gaps for later slices
+
+- **Archetype round-trip (above)** — blocks byte-exact editing of everdell-duo until the engine owner
+  resolves it; a decision is needed before an agent edits archetype games through this server.
+- **No `validate` / `fuzz` / `balance` / `scenario` tool yet**, and the remaining Group 2 discovery
+  tools (`get_schema`, `describe_events`, `describe_diagnostics`) are still unbuilt.
+- **One global lock + synchronous tools** — fine now; long-running tools (fuzz/balance) will want
+  per-workspace locking and the async decision (01-authoring-server.md "Open / to decide").
+- **`open_workspace` / `save_workspace` take server-side filesystem paths** (the stdio server reads and
+  writes the real FS); absolute paths assumed, no sandbox.
+
+### Exact build / test commands (all green, Debug **and** Release)
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"   # dotnet 10 is installed but not on PATH here
+
+dotnet build TabletopEngine.slnx -c Debug      # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Debug      # 264 passed, 0 failed
+dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Release    # 264 passed, 0 failed
+```
