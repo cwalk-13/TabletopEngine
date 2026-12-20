@@ -28,6 +28,11 @@ foreach (var tool in WorkspaceTools.CreateAll())
     tools.Add(tool);
 }
 
+foreach (var tool in TestTools.CreateAll())
+{
+    tools.Add(tool);
+}
+
 var options = new McpServerOptions
 {
     ServerInfo = new Implementation
@@ -45,9 +50,12 @@ var options = new McpServerOptions
         + "Workspaces: open_workspace / create_workspace / save_workspace / close_workspace / "
         + "list_workspaces. Read: list_elements / read_element / read_definition. Mutate (by element "
         + "path): write_element / delete_element / write_section — each re-validates and returns the "
-        + "new hash with the full report. A passing report means 'structurally valid', not 'correct': "
-        + "most in-effect references are not statically checked, so fuzz (a later slice) is the real "
-        + "correctness net. The fuzz/scenario/balance tools arrive in later slices.",
+        + "new hash with the full report. Validate & test: validate / fuzz / scenario / balance / "
+        + "replay. A passing report means 'structurally valid', not 'correct': most in-effect "
+        + "references are not statically checked, so fuzz is the real correctness net and balance gives "
+        + "the (structural, under-random-play) balance signal. The author loop is "
+        + "discover → read → mutate → validate → fuzz/scenario/balance. The play tools (Job A: "
+        + "view_state / list_moves / play_move) remain a named, deferred seam.",
     ToolCollection = tools,
 };
 
