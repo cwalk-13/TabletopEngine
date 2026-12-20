@@ -274,3 +274,107 @@ dotnet test  TabletopEngine.slnx -c Debug      # 264 passed, 0 failed
 dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
 dotnet test  TabletopEngine.slnx -c Release    # 264 passed, 0 failed
 ```
+
+---
+
+## M2 — Discovery group completed (get_schema / describe_events / describe_diagnostics)
+
+- **Slice:** M2 — rounds out Group 2 (Discovery) and confirms Group 3 (Read) (01-authoring-server.md
+  §4 Group 2/3, §6). The three remaining "read the manual" tools, so an authoring agent has the full
+  discovery trio alongside M0's `describe_vocabulary`. No test group (validate/fuzz/scenario/balance/
+  replay) — that is M3.
+- **Branch:** `mcp/job-b` (continues from M1 `49bdf64`).
+- **Status:** 🟢 green. Clean build (warnings-as-errors) and full suite pass in **both Debug and
+  Release**: **270 tests, 0 warnings** — 21 in `TabletopEngine.Mcp.Tests` (+6 over M1), the engine/game
+  tests unchanged (engine frozen; only the Mcp project and its tests changed).
+
+### Public surface added
+
+- **Tools (3), in `DiscoveryTools.cs`, registered in `Program.cs` via `DiscoveryTools.CreateAll()`:**
+  - `get_schema()` → `DefinitionJson.ExportSchema()` embedded verbatim (the structured content *is* the
+    schema node). Read-only. Its description states the schema is **section / op-name level only** and
+    points op-field detail at `describe_vocabulary` (the authoritative op source, per §4/§11).
+  - `describe_events()` → `{ eventCount: 16, events: [{ name, payload: [{ name, type, optional }],
+    emittedBy }], caveats[] }`. The 16 fixed engine events with payloads (03-authoring.md §7, mirroring
+    `Machine.cs`). Types are `player | entity | entity[] | zone | counter | number | text`.
+  - `describe_diagnostics()` → `{ codeCount: 50, diagnostics: [{ code, phase, meaning }],
+    notStaticallyCaught[] }`. Every diagnostic code load/validate can produce — **13 `semantic`**
+    (DefinitionValidator), **2 `merge`** (archetype resolution), **35 `parse`** (`structure.*` from the
+    JSON readers) — each with its meaning. Spec §6's mandatory discovery tool.
+
+- **Read group (Group 3) confirmed complete** — `list_elements` / `read_element` / `read_definition`
+  (M1) drive off the canonical bundle, which carries **all 17 section keys**, so every section
+  (one-file by its own path, array by index, map by key) is already enumerable/readable/consistent. No
+  gap to fill; M1's round-trip theory already exercises every element across the archetype-free games.
+
+### Key decisions & deviations
+
+- **Known-gap warnings placed as tool-doc / result text (spec §6).** The behaviours `validate` will
+  **not** catch are surfaced where the client shows them:
+  - `describe_diagnostics` → a top-level **`notStaticallyCaught`** array (inert `checks.expect` → use an
+    `invariant`; a bare `$var` in a `where`/`emit`/`call` arg matched literally; `$this` give-up target
+    resolves empty; scope / slot-bounds / `invoke`-name / most in-effect refs unchecked; no
+    Warning-severity codes) **and** a "representative slice, not total ⇒ valid ≠ correct" note in its
+    description.
+  - `describe_events` → a **`caveats`** array + description note for the `turnSkipped` gotcha (emitted
+    by the loop under `onNoAction:"skip"` but **not** a recognized trigger event → a trigger on it is
+    `references.undeclaredTriggerEvent`; declare it as a game event or avoid it). `turnSkipped` is
+    deliberately **absent** from the 16-event list.
+  - `write_element` (mutate) description extended with the `expect` / `$var` / `$this` footguns, since
+    they bite at author time.
+- **Diagnostic data is ground truth, cross-checked against source, not hand-maintained in hope.** The
+  code list is pinned by a test that scans the real engine source (below), so it cannot silently drift
+  from or invent against `DefinitionValidator.cs` + the readers.
+- **`describe_diagnostics` reports parse + merge + semantic, not just semantic.** The mutate/open tools
+  return the **full** report (parse diagnostics first, then semantic — the M1 convention / `ValidateFiles`
+  ordering), so an agent needs every code it can see to interpret a result; listing only the 13 semantic
+  codes would leave `structure.*` parse errors uninterpretable. Phased so the agent knows which pass
+  emitted each.
+- **Serialization follows the M0/M1 convention.** New DTOs (`EventsResult` / `EngineEventInfo` /
+  `EventFieldInfo`, `DiagnosticsResult` / `DiagnosticInfo`) are Mcp-project records serialized via
+  `McpJson`; the schema is an engine-canonical node embedded verbatim through `ToolResults.Ok`.
+
+### Proof (01-authoring-server.md §8)
+
+`DiscoveryToolsStdioTests.cs` drives the built server over stdio (shared `McpTestServer` harness,
+extended with `DefinitionsSourceDir()` for source cross-checks), 6 tests:
+
+1. **All three tools are listed.**
+2. **`get_schema`** returns a draft-2020-12 schema with every section typed and `required` = exactly
+   `{game, flow, scoring}` — section/op-name level, as the doc promises.
+3. **`describe_events`** returns 16 events whose names **equal the validator's `EngineEvents` set read
+   straight from `DefinitionValidator.cs`**; `turnSkipped` is absent from the list and named in
+   `caveats`; payload spot-checks match `Machine.cs` (`counterChanged.player/entity` optional,
+   `counter`/`delta` types; `phaseBegan.phase` text; `revealed.entities` = `entity[]`; `gameStarted`
+   empty).
+4. **`describe_diagnostics` semantic codes == the codes `DefinitionValidator.cs` actually produces**
+   (scanned from source) — no missing, none invented.
+5. **`describe_diagnostics` lists exactly the engine's codes** — the reported set equals every
+   diagnostic-code literal scanned across `src/TabletopEngine.Definitions` (parse + merge + semantic),
+   `codeCount` matches, and all §10-named codes are present.
+6. **The known gaps are surfaced** — `notStaticallyCaught` mentions `checks.expect`, `$var`, `$this`,
+   and the no-Warning fact.
+
+### Known gaps for later slices
+
+- **No `validate` / `fuzz` / `scenario` / `balance` / `replay` tool yet** — that is **M3** (the test
+  group). Every mutation already re-validates and returns the report, but there is no standalone
+  validate tool and no simulation.
+- **Async for long `fuzz`/`balance`** (01-authoring-server.md "Open / to decide") remains untouched;
+  M2 adds only read-only, instant tools.
+- **Archetype round-trip** (M1's reported engine limitation) is unchanged and still gates byte-exact
+  editing of everdell-duo until the engine owner resolves it.
+- **`describe_diagnostics` is a code catalogue, not a severity oracle** — every code is Error today
+  (stated in the result); if the engine ever adds Warning-severity checks, the data and its note need
+  updating (the source-scan test will still pin the code set, not severities).
+
+### Exact build / test commands (all green, Debug **and** Release)
+
+```
+export PATH="/usr/local/share/dotnet:$PATH"   # dotnet 10 is installed but not on PATH here
+
+dotnet build TabletopEngine.slnx -c Debug      # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Debug      # 270 passed, 0 failed
+dotnet build TabletopEngine.slnx -c Release    # 0 warnings, 0 errors
+dotnet test  TabletopEngine.slnx -c Release    # 270 passed, 0 failed
+```
