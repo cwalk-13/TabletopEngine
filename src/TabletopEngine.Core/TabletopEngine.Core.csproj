@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Title>TabletopEngine.Core</Title>
+    <Description>The TabletopEngine core: immutable game state, the state machine, op handlers, event bus, cost pipeline, legality, views, deterministic PCG-32 RNG and JSON (GameEngine, GameJson). Load a GameDefinition and run deterministic games. Depends on TabletopEngine.Definitions.</Description>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\TabletopEngine.Definitions\TabletopEngine.Definitions.csproj" />
   </ItemGroup>

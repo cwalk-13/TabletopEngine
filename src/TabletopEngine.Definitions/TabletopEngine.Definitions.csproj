@@ -3,6 +3,12 @@
   <!-- docs/engine-design/01-design.md Project layout: references "Nothing". It cannot see
        GameState, so an editor can validate a definition with this assembly alone. -->
 
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Title>TabletopEngine.Definitions</Title>
+    <Description>TabletopEngine definition records, effect vocabulary, op catalogue, JSON reading/writing and static validation (DefinitionJson, GameDefinition). The data-only layer a game author or editor can reference on its own — it has no dependency on the engine core.</Description>
+  </PropertyGroup>
+
   <ItemGroup>
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)../../BannedSymbols.txt" />
   </ItemGroup>

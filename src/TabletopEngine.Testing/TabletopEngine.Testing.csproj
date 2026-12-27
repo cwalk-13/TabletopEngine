@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Title>TabletopEngine.Testing</Title>
+    <Description>TabletopEngine mass-playtesting and balance tooling: the parallel Simulator, random/scripted agents, invariant checker, replayer, scenario runner and BalanceLab (Simulator, BalanceLab). For fuzzing and balancing a game's meta. Depends on TabletopEngine.Core.</Description>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\TabletopEngine.Core\TabletopEngine.Core.csproj" />
   </ItemGroup>
